@@ -1,0 +1,151 @@
+name: iOS CI
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    name: Test & Build Unsigned IPA
+    runs-on: macos-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select latest installed Xcode
+        run: |
+          set -euo pipefail
+          SELECTED_XCODE=$(python3 - <<'PY'
+          import glob, os, re
+
+          candidates = []
+          for path in glob.glob("/Applications/Xcode*.app"):
+              name = os.path.basename(path)
+              is_beta = "beta" in name.lower()
+              nums = [int(x) for x in re.findall(r"\d+", name)]
+              version_tuple = tuple(nums) if nums else (999,)
+              candidates.append((not is_beta, version_tuple, path))
+
+          if not candidates:
+              raise SystemExit("No Xcode installation found in /Applications")
+
+          candidates.sort(reverse=True)
+          print(candidates[0][2])
+          PY
+          )
+          echo "Selecting Xcode at: $SELECTED_XCODE"
+          sudo xcode-select -s "$SELECTED_XCODE"
+          xcodebuild -version
+          swift --version
+
+      - name: Select available iPhone Simulator
+        id: simulator
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, re, subprocess
+
+          raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"], text=True)
+          data = json.loads(raw)
+
+          best = None
+          for runtime_id, devices in data.get("devices", {}).items():
+              if "iOS" not in runtime_id:
+                  continue
+              ver_nums = tuple(int(x) for x in re.findall(r"\d+", runtime_id))
+              for dev in devices:
+                  if not dev.get("isAvailable", False):
+                      continue
+                  name = dev.get("name", "")
+                  if "iPhone" not in name:
+                      continue
+                  # Prefer standard iPhone models (non-SE, non-Pro Max) from the newest iOS runtime
+                  model_nums = tuple(int(x) for x in re.findall(r"\d+", name))
+                  is_standard = ("Pro" not in name and "SE" not in name and "Plus" not in name and "mini" not in name)
+                  score = (ver_nums, model_nums, is_standard, name)
+                  if best is None or score > best[0]:
+                      best = (score, dev["udid"], name, runtime_id)
+
+          if best is None:
+              raise SystemExit("No available iPhone Simulator found")
+
+          _, udid, name, runtime_id = best
+          print(f"udid={udid}")
+          print(f"name={name}")
+          print(f"runtime={runtime_id}")
+          import sys
+          print(f"Selected Simulator: {name} ({udid}) on {runtime_id}", file=sys.stderr)
+          PY
+
+      - name: Run Swift Testing Unit Tests
+        run: |
+          set -euo pipefail
+          rm -rf build/DropPortTests.xcresult
+          xcodebuild test \
+            -project DropPort.xcodeproj \
+            -scheme DropPort \
+            -only-testing:DropPortTests \
+            -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}" \
+            -resultBundlePath build/DropPortTests.xcresult
+
+      - name: Build Release iOS App (Unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project DropPort.xcodeproj \
+            -scheme DropPort \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Verify Bundle & Package Unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/DropPort.app"
+          test -d "$APP_PATH"
+          test -f "$APP_PATH/Info.plist"
+          test -f "$APP_PATH/DropPortPortal.html" || test -f "$APP_PATH/WebPortal/DropPortPortal.html"
+
+          # Verify essential Info.plist keys were merged into the built app bundle
+          plutil -p "$APP_PATH/Info.plist" | grep -q "NSLocalNetworkUsageDescription"
+          plutil -p "$APP_PATH/Info.plist" | grep -q "NSPhotoLibraryAddUsageDescription"
+          plutil -p "$APP_PATH/Info.plist" | grep -q "UIFileSharingEnabled"
+
+          rm -rf build/ipa build/DropPort-v1.0.0-unsigned.ipa
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/DropPort.app
+          (cd build/ipa && zip -r -y "../DropPort-v1.0.0-unsigned.ipa" Payload >/dev/null)
+
+          ls -lh build/DropPort-v1.0.0-unsigned.ipa
+          shasum -a 256 build/DropPort-v1.0.0-unsigned.ipa
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DropPort-v1.0.0-unsigned-ipa
+          path: build/DropPort-v1.0.0-unsigned.ipa
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload Test Result Bundle on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DropPortTests-xcresult
+          path: build/DropPortTests.xcresult
+          retention-days: 7
+          if-no-files-found: ignore

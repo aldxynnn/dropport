@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>DropPort runs a temporary local web server on your Wi-Fi network so nearby devices can directly exchange files and clipboard text with your iPhone without using the internet.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>DropPort uses Photo Library access only when you choose to save a received photo or video to Photos.</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+</dict>
+</plist>

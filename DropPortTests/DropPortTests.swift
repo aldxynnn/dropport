@@ -1,0 +1,355 @@
+import Foundation
+import os
+import Testing
+@testable import DropPort
+
+// MARK: - HTTP Request Parsing Tests
+
+@Suite("HTTP Request Parsing")
+struct HTTPRequestParserTests {
+
+    @Test("Parses valid GET request with query parameters and headers")
+    func parseValidGetRequest() throws {
+        let raw = "GET /api/state?rev=42&note=hello%20world HTTP/1.1\r\nHost: 192.168.1.10:54321\r\nIf-None-Match: \"rev-42\"\r\nCookie: a=1\r\nCookie: dropport_session=xyz\r\n\r\n"
+        let data = Data(raw.utf8)
+
+        let bodyStart = try HTTPRequestParser.findBodyStartIndex(in: data)
+        #expect(bodyStart == data.endIndex)
+
+        let header = try HTTPRequestParser.parseHeaderBlock(data)
+        #expect(header.method == .get)
+        #expect(header.path == "/api/state")
+        #expect(header.queryItems["rev"] == "42")
+        #expect(header.queryItems["note"] == "hello world")
+        #expect(header.header("if-none-match") == "\"rev-42\"")
+        #expect(header.header("cookie") == "a=1; dropport_session=xyz")
+        #expect(header.contentLength == nil)
+    }
+
+    @Test("Preserves body prefix bytes after header terminator")
+    func findBodyStartWithBodyPrefix() throws {
+        let raw = "POST /api/auth HTTP/1.1\r\nContent-Length: 16\r\n\r\n{\"pin\":\"123456\"}"
+        let data = Data(raw.utf8)
+        let bodyStart = try #require(try HTTPRequestParser.findBodyStartIndex(in: data))
+        let bodyPrefix = String(data: data.subdata(in: bodyStart..<data.endIndex), encoding: .utf8)
+        #expect(bodyPrefix == "{\"pin\":\"123456\"}")
+    }
+
+    @Test("Rejects oversized HTTP header blocks")
+    func rejectsOversizedHeaders() {
+        let padding = String(repeating: "A", count: HTTPRequestParser.maxHeaderBytes + 64)
+        let data = Data("GET / HTTP/1.1\r\nX-Pad: \(padding)\r\n\r\n".utf8)
+        #expect(throws: HTTPParseError.headersTooLarge) {
+            _ = try HTTPRequestParser.findBodyStartIndex(in: data)
+        }
+    }
+
+    @Test("Rejects conflicting duplicate Content-Length headers to prevent smuggling")
+    func rejectsConflictingContentLength() {
+        let raw = "PUT /api/upload HTTP/1.1\r\nContent-Length: 10\r\nContent-Length: 20\r\n\r\n"
+        #expect(throws: HTTPParseError.conflictingContentLength) {
+            _ = try HTTPRequestParser.parseHeaderBlock(Data(raw.utf8))
+        }
+    }
+
+    @Test("Preserves single-character final header values when stripping CRLF terminator")
+    func preservesShortFinalHeaderValue() throws {
+        let raw = "PUT /api/upload HTTP/1.1\r\nX-DropPort-Filename: a.txt\r\nContent-Length: 0\r\n\r\n"
+        let header = try HTTPRequestParser.parseHeaderBlock(Data(raw.utf8))
+        #expect(header.contentLength == 0)
+        #expect(header.header("x-dropport-filename") == "a.txt")
+    }
+
+    @Test("Rejects invalid and negative Content-Length headers")
+    func rejectsInvalidContentLength() {
+        let negative = Data("PUT /api/upload HTTP/1.1\r\nContent-Length: -5\r\n\r\n".utf8)
+        let nonNumeric = Data("PUT /api/upload HTTP/1.1\r\nContent-Length: 12abc\r\n\r\n".utf8)
+        #expect(throws: HTTPParseError.invalidContentLength) {
+            _ = try HTTPRequestParser.parseHeaderBlock(negative)
+        }
+        #expect(throws: HTTPParseError.invalidContentLength) {
+            _ = try HTTPRequestParser.parseHeaderBlock(nonNumeric)
+        }
+    }
+
+    @Test("Rejects Transfer-Encoding chunked cleanly")
+    func rejectsTransferEncoding() {
+        let raw = Data("PUT /api/upload HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n".utf8)
+        #expect(throws: HTTPParseError.unsupportedTransferEncoding) {
+            _ = try HTTPRequestParser.parseHeaderBlock(raw)
+        }
+    }
+
+    @Test("Rejects unsupported HTTP methods and NUL/backslash paths")
+    func rejectsMalformedTargetsAndMethods() {
+        let traceReq = Data("TRACE / HTTP/1.1\r\nHost: local\r\n\r\n".utf8)
+        #expect(throws: HTTPParseError.unsupportedMethod("TRACE")) {
+            _ = try HTTPRequestParser.parseHeaderBlock(traceReq)
+        }
+
+        let nulPath = Data("GET /api/files/%00secret HTTP/1.1\r\nHost: local\r\n\r\n".utf8)
+        #expect(throws: HTTPParseError.malformedRequestLine) {
+            _ = try HTTPRequestParser.parseHeaderBlock(nulPath)
+        }
+
+        let backslashPath = Data("GET /api/files/..\\secret HTTP/1.1\r\nHost: local\r\n\r\n".utf8)
+        #expect(throws: HTTPParseError.malformedRequestLine) {
+            _ = try HTTPRequestParser.parseHeaderBlock(backslashPath)
+        }
+    }
+
+    @Test("Parses single byte ranges accurately")
+    func parsesByteRanges() {
+        #expect(
+            HTTPRequestParser.parseRangeHeader("bytes=0-99", totalLength: 1000)
+            == .valid(ByteRange(start: 0, end: 99))
+        )
+        #expect(
+            HTTPRequestParser.parseRangeHeader("bytes=500-", totalLength: 1000)
+            == .valid(ByteRange(start: 500, end: 999))
+        )
+        #expect(
+            HTTPRequestParser.parseRangeHeader("bytes=-250", totalLength: 1000)
+            == .valid(ByteRange(start: 750, end: 999))
+        )
+        #expect(
+            HTTPRequestParser.parseRangeHeader("bytes=900-5000", totalLength: 1000)
+            == .valid(ByteRange(start: 900, end: 999))
+        )
+        #expect(
+            HTTPRequestParser.parseRangeHeader("bytes=1000-1050", totalLength: 1000)
+            == .unsatisfiable
+        )
+        #expect(
+            HTTPRequestParser.parseRangeHeader("bytes=0-10, 20-30", totalLength: 1000)
+            == .ignored
+        )
+    }
+}
+
+// MARK: - Session Token & PIN Security Tests
+
+@Suite("Session Security & Authentication")
+struct SessionSecurityTests {
+
+    @Test("Generates cryptographically formatted 256-bit token and 6-digit PIN")
+    func credentialGenerationFormat() {
+        let creds1 = SessionCredentials.generate()
+        let creds2 = SessionCredentials.generate()
+
+        #expect(creds1.token.count == 43)
+        #expect(creds1.sessionCookie.count == 43)
+        #expect(creds1.pin.count == 6)
+        let isNumeric = creds1.pin.allSatisfy(\.isNumber)
+        #expect(isNumeric)
+        #expect(creds1.formattedPIN.count == 7)
+        #expect(creds1.token != creds2.token)
+        #expect(creds1.sessionCookie != creds2.sessionCookie)
+        #expect(!creds1.token.contains("+"))
+        #expect(!creds1.token.contains("/"))
+        #expect(!creds1.token.contains("="))
+    }
+
+    @Test("Authenticates with valid QR token or formatted 6-digit PIN and verifies cookies")
+    func authenticatesTokenAndPIN() {
+        let fixed = SessionCredentials(
+            token: "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcde",
+            pin: "048291",
+            sessionCookie: "ZyXwVuTsRqPoNmLkJiHgFeDcBa9876543210_-zyxwv",
+            createdAt: Date()
+        )
+        let auth = SessionAuthenticator(credentials: fixed)
+
+        let tokenResult = auth.authenticate(token: fixed.token, pin: nil, clientKey: "192.168.1.20")
+        #expect(tokenResult == .authorized(sessionCookie: fixed.sessionCookie))
+
+        let pinResult = auth.authenticate(token: nil, pin: "048 291", clientKey: "192.168.1.21")
+        #expect(pinResult == .authorized(sessionCookie: fixed.sessionCookie))
+
+        #expect(auth.isAuthorized(cookieHeader: "dropport_session=\(fixed.sessionCookie)", authorizationHeader: nil))
+        #expect(auth.isAuthorized(cookieHeader: nil, authorizationHeader: "Bearer \(fixed.token)"))
+        #expect(!auth.isAuthorized(cookieHeader: "dropport_session=wrong", authorizationHeader: nil))
+        #expect(!auth.isAuthorized(cookieHeader: nil, authorizationHeader: "Bearer wrong"))
+        #expect(!auth.isAuthorized(cookieHeader: nil, authorizationHeader: nil))
+    }
+
+    @Test("Enforces brute-force lockout after failed attempts and recovers after cooldown")
+    func enforcesRateLimitAndRecovers() {
+        let clockLock = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_700_000_000))
+        let fixed = SessionCredentials(
+            token: "valid-token-value-for-rate-limit-test-1234567",
+            pin: "918273",
+            sessionCookie: "valid-cookie-value-for-rate-limit-test-123456",
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        let auth = SessionAuthenticator(
+            credentials: fixed,
+            maxFailedAttempts: 3,
+            lockoutDuration: 60,
+            nowProvider: { clockLock.withLock { $0 } }
+        )
+
+        #expect(auth.authenticate(token: nil, pin: "000000", clientKey: "10.0.0.5") == .unauthorized(remainingAttempts: 2))
+        #expect(auth.authenticate(token: nil, pin: "111111", clientKey: "10.0.0.5") == .unauthorized(remainingAttempts: 1))
+        #expect(auth.authenticate(token: nil, pin: "222222", clientKey: "10.0.0.5") == .rateLimited(retryAfterSeconds: 60))
+
+        // Even the correct PIN is rejected while locked out.
+        #expect(auth.authenticate(token: nil, pin: "918273", clientKey: "10.0.0.5") == .rateLimited(retryAfterSeconds: 60))
+
+        // Another client IP is unaffected.
+        #expect(auth.authenticate(token: nil, pin: "918273", clientKey: "10.0.0.9") == .authorized(sessionCookie: fixed.sessionCookie))
+
+        // Advance clock past 60-second cooldown.
+        clockLock.withLock { $0 = $0.addingTimeInterval(61) }
+        #expect(auth.authenticate(token: nil, pin: "918273", clientKey: "10.0.0.5") == .authorized(sessionCookie: fixed.sessionCookie))
+    }
+
+    @Test("Rotating session credentials immediately invalidates old token and cookie")
+    func rotateInvalidatesOldCredentials() {
+        let auth = SessionAuthenticator()
+        let oldCreds = auth.currentCredentials()
+        #expect(auth.isAuthorized(cookieHeader: "dropport_session=\(oldCreds.sessionCookie)", authorizationHeader: nil))
+
+        let newCreds = auth.rotateCredentials()
+        #expect(newCreds.token != oldCreds.token)
+        #expect(!auth.isAuthorized(cookieHeader: "dropport_session=\(oldCreds.sessionCookie)", authorizationHeader: nil))
+        #expect(!auth.isAuthorized(cookieHeader: nil, authorizationHeader: "Bearer \(oldCreds.token)"))
+        #expect(auth.isAuthorized(cookieHeader: "dropport_session=\(newCreds.sessionCookie)", authorizationHeader: nil))
+    }
+}
+
+// MARK: - Filename Sanitization & Path Traversal Tests
+
+@Suite("Filename Sanitization & Path Traversal Defense")
+struct FilenameSanitizerTests {
+
+    @Test("Rejects path traversal payloads, separators, drive letters, and NUL bytes")
+    func rejectsPathTraversalPayloads() {
+        let maliciousNames = [
+            "../etc/passwd",
+            "..\\Windows\\System32\\cmd.exe",
+            "/etc/shadow",
+            "subfolder/photo.jpg",
+            "subfolder\\photo.jpg",
+            ".",
+            "..",
+            "C:secret.txt",
+            "photo\0.jpg",
+            "   "
+        ]
+
+        for payload in maliciousNames {
+            #expect(throws: FilenameValidationError.self) {
+                _ = try FilenameSanitizer.validateAndSanitize(payload)
+            }
+        }
+    }
+
+    @Test("Sanitizes dotfiles, bidi override spoofing, reserved names, and unsafe characters")
+    func sanitizesEdgeCaseFilenames() throws {
+        #expect(try FilenameSanitizer.validateAndSanitize(".env") == "env")
+        #expect(try FilenameSanitizer.validateAndSanitize("...hidden.txt") == "hidden.txt")
+        #expect(try FilenameSanitizer.validateAndSanitize("report:final<1>.pdf") == "report_final_1_.pdf")
+        #expect(try FilenameSanitizer.validateAndSanitize("CON.txt") == "file_CON.txt")
+        #expect(try FilenameSanitizer.validateAndSanitize("NUL") == "file_NUL")
+
+        // Unicode Right-To-Left Override spoofing attack
+        let bidiSpoof = "invoice\u{202E}gpj.exe"
+        let cleaned = try FilenameSanitizer.validateAndSanitize(bidiSpoof)
+        #expect(cleaned == "invoicegpj.exe")
+        #expect(!cleaned.unicodeScalars.contains(where: { $0.value == 0x202E }))
+    }
+
+    @Test("Truncates overly long UTF-8 filenames while preserving extension")
+    func truncatesLongFilenamesPreservingExtension() throws {
+        let longStem = String(repeating: "a", count: 240)
+        let sanitized = try FilenameSanitizer.validateAndSanitize("\(longStem).mp4")
+        #expect(sanitized.utf8.count <= FilenameSanitizer.maxUTF8ByteLength)
+        #expect(sanitized.hasSuffix(".mp4"))
+    }
+
+    @Test("Canonical containment blocks directory escape attempts")
+    func verifiesCanonicalDirectoryContainment() throws {
+        let baseDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DropPortContainmentTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+
+        let safeChild = baseDir.appendingPathComponent("vacation.mov")
+        let escapedSibling = baseDir.appendingPathComponent("../escaped.mov")
+
+        #expect(FilenameSanitizer.isContained(safeChild, inside: baseDir))
+        #expect(!FilenameSanitizer.isContained(escapedSibling, inside: baseDir))
+        #expect(!FilenameSanitizer.isContained(baseDir, inside: baseDir))
+    }
+
+    @Test("Content-Disposition header prevents CR/LF header injection and preserves UTF-8")
+    func safeContentDispositionHeader() {
+        let injected = "hello\"\r\nX-Injected: evil.txt"
+        let header = FilenameSanitizer.contentDispositionHeader(for: injected)
+        #expect(!header.contains("\r"))
+        #expect(!header.contains("\n"))
+        #expect(header.hasPrefix("attachment; filename=\""))
+        #expect(header.contains("filename*=UTF-8''"))
+    }
+}
+
+// MARK: - Response Headers & Storage Tests
+
+@Suite("HTTP Responses & Storage Safety")
+struct ResponseAndStorageTests {
+
+    @Test("Portal HTML responses include strict offline CSP and security headers")
+    func responseSecurityHeaders() {
+        let response = HTTPResponseBuilder.buildResponse(
+            status: .ok,
+            contentType: "text/html; charset=utf-8",
+            body: Data("<h1>DropPort</h1>".utf8),
+            includePortalCSP: true
+        )
+        let text = String(decoding: response, as: UTF8.self)
+        #expect(text.contains("HTTP/1.1 200 OK\r\n"))
+        #expect(text.contains("X-Content-Type-Options: nosniff\r\n"))
+        #expect(text.contains("X-Frame-Options: DENY\r\n"))
+        #expect(text.contains("Referrer-Policy: no-referrer\r\n"))
+        #expect(text.contains("Cache-Control: no-store\r\n"))
+        #expect(text.contains("Content-Security-Policy: default-src 'self'"))
+
+        let cookie = HTTPResponseBuilder.sessionCookieHeader(value: "token123")
+        #expect(cookie.0 == "Set-Cookie")
+        #expect(cookie.1.contains("HttpOnly"))
+        #expect(cookie.1.contains("SameSite=Strict"))
+    }
+
+    @Test("Storage manager streams upload finalization safely with unique collision suffixes")
+    func storageUploadFinalizationAndCollisionNaming() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DropPortStorageTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let storage = PortalStorageManager(
+            receivedDirectory: root.appendingPathComponent("Received", isDirectory: true),
+            stagingDirectory: root.appendingPathComponent("Staging", isDirectory: true),
+            uploadTempDirectory: root.appendingPathComponent("Uploads", isDirectory: true)
+        )
+
+        let payload = Data("Hello DropPort LAN".utf8)
+
+        let prep1 = try storage.prepareUpload(sanitizedFilename: "clip.txt", expectedBytes: Int64(payload.count))
+        try payload.write(to: prep1.tempURL)
+        let saved1 = try storage.finalizeUpload(tempURL: prep1.tempURL, sanitizedFilename: prep1.sanitizedFilename, byteCount: Int64(payload.count))
+
+        let prep2 = try storage.prepareUpload(sanitizedFilename: "clip.txt", expectedBytes: Int64(payload.count))
+        try payload.write(to: prep2.tempURL)
+        let saved2 = try storage.finalizeUpload(tempURL: prep2.tempURL, sanitizedFilename: prep2.sanitizedFilename, byteCount: Int64(payload.count))
+
+        #expect(saved1.displayName == "clip.txt")
+        #expect(saved2.displayName == "clip (2).txt")
+        #expect(FileManager.default.fileExists(atPath: saved1.fileURL.path))
+        #expect(FileManager.default.fileExists(atPath: saved2.fileURL.path))
+        #expect(!FileManager.default.fileExists(atPath: prep1.tempURL.path))
+        #expect(!FileManager.default.fileExists(atPath: prep2.tempURL.path))
+        #expect(FilenameSanitizer.isContained(saved1.fileURL, inside: storage.receivedDirectory))
+        #expect(FilenameSanitizer.isContained(saved2.fileURL, inside: storage.receivedDirectory))
+    }
+}

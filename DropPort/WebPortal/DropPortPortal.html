@@ -1,0 +1,1792 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>DropPort — Local Air-Bridge</title>
+<style>
+  :root {
+    --bg: #f5f5f7;
+    --surface: #ffffff;
+    --surface-subtle: #f0f1f4;
+    --surface-hover: #eaecf1;
+    --border: rgba(15, 23, 42, 0.08);
+    --border-strong: rgba(15, 23, 42, 0.14);
+    --ink: #1d1d1f;
+    --ink-secondary: #6e6e73;
+    --ink-tertiary: #8e8e93;
+    --accent: #0a66ff;
+    --accent-hover: #0052db;
+    --accent-soft: rgba(10, 102, 255, 0.10);
+    --accent-ring: rgba(10, 102, 255, 0.28);
+    --success: #16a34a;
+    --success-soft: rgba(22, 163, 74, 0.12);
+    --warning: #d97706;
+    --warning-soft: rgba(217, 119, 6, 0.12);
+    --danger: #dc2626;
+    --danger-soft: rgba(220, 38, 38, 0.10);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 28px rgba(15, 23, 42, 0.045);
+    --radius-xl: 22px;
+    --radius-lg: 16px;
+    --radius-md: 12px;
+    --radius-sm: 9px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, system-ui, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0c0f;
+      --surface: #16181d;
+      --surface-subtle: #1f2229;
+      --surface-hover: #272b34;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --ink: #f5f5f7;
+      --ink-secondary: #98989f;
+      --ink-tertiary: #6e6e77;
+      --accent: #3b8bff;
+      --accent-hover: #589eff;
+      --accent-soft: rgba(59, 139, 255, 0.15);
+      --accent-ring: rgba(59, 139, 255, 0.35);
+      --success: #34d399;
+      --success-soft: rgba(52, 211, 153, 0.14);
+      --warning: #fbbf24;
+      --warning-soft: rgba(251, 191, 36, 0.14);
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.14);
+      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.25);
+    }
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  button, input, textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  /* ---- Auth Gate ---- */
+  .auth-shell {
+    min-height: 100dvh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 16px;
+  }
+
+  .auth-card {
+    width: 100%;
+    max-width: 400px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-card);
+    padding: 32px 28px 28px;
+    text-align: center;
+  }
+
+  .brand-emblem {
+    width: 56px;
+    height: 56px;
+    margin: 0 auto 18px;
+    border-radius: 16px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .auth-card h1 {
+    margin: 0 0 6px;
+    font-size: 22px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+  }
+
+  .auth-card p.subtitle {
+    margin: 0 0 24px;
+    font-size: 14px;
+    color: var(--ink-secondary);
+  }
+
+  .pin-grid {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 8px;
+    margin-bottom: 18px;
+  }
+
+  .pin-digit {
+    width: 100%;
+    height: 54px;
+    border-radius: var(--radius-md);
+    border: 1.5px solid var(--border-strong);
+    background: var(--surface-subtle);
+    font-family: var(--font-mono);
+    font-size: 22px;
+    font-weight: 600;
+    text-align: center;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+  }
+
+  .pin-digit:focus {
+    border-color: var(--accent);
+    background: var(--surface);
+    box-shadow: 0 0 0 4px var(--accent-ring);
+  }
+
+  .btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: none;
+    border-radius: var(--radius-md);
+    background: var(--accent);
+    color: #ffffff;
+    font-weight: 600;
+    font-size: 15px;
+    padding: 11px 18px;
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.08s ease, opacity 0.15s ease;
+    text-decoration: none;
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+  }
+
+  .btn-primary:active:not(:disabled) {
+    transform: scale(0.985);
+  }
+
+  .btn-primary:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .btn-full {
+    width: 100%;
+  }
+
+  .btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-subtle);
+    color: var(--ink);
+    font-weight: 550;
+    font-size: 13px;
+    padding: 7px 12px;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+    text-decoration: none;
+  }
+
+  .btn-ghost:hover {
+    background: var(--surface-hover);
+    border-color: var(--border-strong);
+  }
+
+  .auth-error {
+    margin-top: 14px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--danger-soft);
+    color: var(--danger);
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .auth-foot {
+    margin-top: 20px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--ink-tertiary);
+  }
+
+  /* ---- Main Workspace ---- */
+  .app-shell {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 18px 20px 44px;
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    margin-bottom: 20px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+    flex-wrap: wrap;
+  }
+
+  .topbar-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .topbar-mark {
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .topbar-title-group {
+    min-width: 0;
+  }
+
+  .topbar-title {
+    font-size: 16px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .topbar-sub {
+    font-size: 12.5px;
+    color: var(--ink-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 11px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 600;
+    background: var(--success-soft);
+    color: var(--success);
+  }
+
+  .status-pill.offline {
+    background: var(--warning-soft);
+    color: var(--warning);
+  }
+
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+
+  .status-pill:not(.offline) .status-dot {
+    animation: pulse 2.2s ease-in-out infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.82); }
+  }
+
+  /* ---- Grid Layout ---- */
+  .workspace-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+
+  @media (max-width: 860px) {
+    .workspace-grid {
+      grid-template-columns: 1fr;
+    }
+    .app-shell {
+      padding: 12px 14px 36px;
+    }
+  }
+
+  .column-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    min-width: 0;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-card);
+    padding: 20px;
+    min-width: 0;
+  }
+
+  .card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .card-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .card-title {
+    margin: 0;
+    font-size: 15.5px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+  }
+
+  .count-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 999px;
+    background: var(--surface-subtle);
+    color: var(--ink-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    font-family: var(--font-mono);
+  }
+
+  .card-hint {
+    font-size: 12.5px;
+    color: var(--ink-tertiary);
+  }
+
+  /* ---- Dropzone ---- */
+  .dropzone {
+    border: 1.5px dashed var(--border-strong);
+    border-radius: var(--radius-lg);
+    background: var(--surface-subtle);
+    padding: 28px 20px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.16s ease, background 0.16s ease, transform 0.12s ease;
+  }
+
+  .dropzone:hover,
+  .dropzone.drag-active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .dropzone-icon {
+    width: 44px;
+    height: 44px;
+    margin: 0 auto 12px;
+    border-radius: 13px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .dropzone-heading {
+    font-size: 15px;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+
+  .dropzone-sub {
+    font-size: 13px;
+    color: var(--ink-secondary);
+    margin-bottom: 14px;
+  }
+
+  /* ---- Lists & Rows ---- */
+  .item-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .file-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 12px;
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+    border: 1px solid transparent;
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+
+  .file-row:hover {
+    border-color: var(--border);
+  }
+
+  .file-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .file-icon.received {
+    color: var(--success);
+  }
+
+  .file-meta {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .file-name {
+    font-size: 14px;
+    font-weight: 580;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .file-sub {
+    font-size: 12px;
+    color: var(--ink-secondary);
+    font-family: var(--font-mono);
+    margin-top: 2px;
+  }
+
+  .progress-wrap {
+    margin-top: 7px;
+    height: 5px;
+    width: 100%;
+    border-radius: 999px;
+    background: var(--border);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width 0.12s linear;
+  }
+
+  .progress-fill.done {
+    background: var(--success);
+  }
+
+  .progress-fill.error {
+    background: var(--danger);
+  }
+
+  .sub-section-label {
+    margin: 16px 0 8px;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-tertiary);
+  }
+
+  .empty-state {
+    padding: 26px 16px;
+    text-align: center;
+    color: var(--ink-secondary);
+    font-size: 13.5px;
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+  }
+
+  /* ---- Clipboard Panel ---- */
+  .clip-composer {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  .clip-input {
+    width: 100%;
+    min-height: 86px;
+    resize: vertical;
+    padding: 12px 13px;
+    border-radius: var(--radius-md);
+    border: 1.5px solid var(--border);
+    background: var(--surface-subtle);
+    font-size: 14px;
+    line-height: 1.45;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+  }
+
+  .clip-input:focus {
+    border-color: var(--accent);
+    background: var(--surface);
+    box-shadow: 0 0 0 4px var(--accent-ring);
+  }
+
+  .clip-composer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .shortcut-hint {
+    font-size: 12px;
+    color: var(--ink-tertiary);
+  }
+
+  .clip-card {
+    padding: 12px 13px;
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+  }
+
+  .clip-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .origin-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 999px;
+  }
+
+  .origin-tag.iphone {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .origin-tag.browser {
+    background: var(--surface);
+    color: var(--ink-secondary);
+    border: 1px solid var(--border);
+  }
+
+  .clip-time {
+    font-size: 11.5px;
+    color: var(--ink-tertiary);
+    font-family: var(--font-mono);
+  }
+
+  .clip-body {
+    margin: 0;
+    font-size: 13.5px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--ink);
+    max-height: 220px;
+    overflow-y: auto;
+  }
+
+  .clip-body a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .clip-actions {
+    margin-top: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  /* ---- Full-window Drag Overlay & Toast ---- */
+  .window-drop-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(10, 102, 255, 0.14);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    pointer-events: none;
+  }
+
+  .window-drop-inner {
+    background: var(--surface);
+    border: 2px dashed var(--accent);
+    border-radius: var(--radius-xl);
+    padding: 34px 44px;
+    text-align: center;
+    box-shadow: var(--shadow-card);
+  }
+
+  .window-drop-inner strong {
+    display: block;
+    font-size: 18px;
+    margin-top: 10px;
+  }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 22px;
+    transform: translateX(-50%) translateY(12px);
+    z-index: 70;
+    background: var(--ink);
+    color: var(--bg);
+    padding: 10px 16px;
+    border-radius: 999px;
+    font-size: 13.5px;
+    font-weight: 550;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+    max-width: calc(100vw - 32px);
+    text-align: center;
+  }
+
+  .toast.visible {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+</style>
+</head>
+<body>
+
+  <!-- Authentication View -->
+  <section id="auth-view" class="auth-shell">
+    <div class="auth-card">
+      <div class="brand-emblem" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+          <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+          <circle cx="12" cy="19.5" r="1.2" fill="currentColor" stroke="none"/>
+          <path d="M12 3v9"/>
+          <path d="m8.5 8.5 3.5 3.5 3.5-3.5"/>
+        </svg>
+      </div>
+      <h1 id="auth-heading">Connect to DropPort</h1>
+      <p id="auth-subtitle" class="subtitle">Enter the 6-digit PIN shown on your iPhone, or scan the QR code.</p>
+
+      <form id="pin-form" autocomplete="off">
+        <div class="pin-grid" id="pin-grid" role="group" aria-label="6-digit pairing PIN">
+          <input class="pin-digit" type="text" inputmode="numeric" maxlength="1" aria-label="PIN digit 1">
+          <input class="pin-digit" type="text" inputmode="numeric" maxlength="1" aria-label="PIN digit 2">
+          <input class="pin-digit" type="text" inputmode="numeric" maxlength="1" aria-label="PIN digit 3">
+          <input class="pin-digit" type="text" inputmode="numeric" maxlength="1" aria-label="PIN digit 4">
+          <input class="pin-digit" type="text" inputmode="numeric" maxlength="1" aria-label="PIN digit 5">
+          <input class="pin-digit" type="text" inputmode="numeric" maxlength="1" aria-label="PIN digit 6">
+        </div>
+        <button id="pin-submit" type="submit" class="btn-primary btn-full">Connect</button>
+      </form>
+
+      <div id="auth-error" class="auth-error" hidden></div>
+
+      <div class="auth-foot">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="11" width="18" height="11" rx="2"/>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+        </svg>
+        <span>100% local Wi-Fi · Direct to iPhone</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Connected Portal View -->
+  <main id="portal-view" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="topbar-mark" aria-hidden="true">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+            <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+            <circle cx="12" cy="19.5" r="1.2" fill="currentColor" stroke="none"/>
+            <path d="M12 3v9"/>
+            <path d="m8.5 8.5 3.5 3.5 3.5-3.5"/>
+          </svg>
+        </div>
+        <div class="topbar-title-group">
+          <div class="topbar-title">
+            <span>DropPort</span>
+          </div>
+          <div id="device-subtitle" class="topbar-sub">Connected to iPhone · Direct Wi-Fi</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div id="connection-pill" class="status-pill">
+          <span class="status-dot"></span>
+          <span id="connection-text">Connected</span>
+        </div>
+        <button id="logout-btn" type="button" class="btn-ghost">Lock</button>
+      </div>
+    </header>
+
+    <div class="workspace-grid">
+      <!-- Left Column: Files (Upload + Download) -->
+      <div class="column-stack">
+        <!-- Upload to iPhone -->
+        <section class="card">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <h2 class="card-title">Send to iPhone</h2>
+            </div>
+            <span class="card-hint">Streams directly to disk</span>
+          </div>
+
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop files or click to browse">
+            <div class="dropzone-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 16V4"/>
+                <path d="m7 9 5-5 5 5"/>
+                <path d="M20 16.5v2a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-2"/>
+              </svg>
+            </div>
+            <div class="dropzone-heading">Drop photos, videos, or files here</div>
+            <div class="dropzone-sub">Large videos transfer at full LAN speed without cloud uploads</div>
+            <button id="browse-btn" type="button" class="btn-primary">Choose Files</button>
+            <input id="file-input" type="file" multiple hidden>
+          </div>
+
+          <div id="upload-queue-wrap" hidden>
+            <div class="sub-section-label">Active Uploads</div>
+            <div id="upload-queue" class="item-list"></div>
+          </div>
+
+          <div id="received-on-iphone-wrap" hidden>
+            <div class="sub-section-label">Saved on iPhone</div>
+            <div id="received-on-iphone-list" class="item-list"></div>
+          </div>
+        </section>
+
+        <!-- Download from iPhone -->
+        <section class="card">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <h2 class="card-title">From iPhone</h2>
+              <span id="shared-count" class="count-badge">0</span>
+            </div>
+            <span class="card-hint">Tap to download</span>
+          </div>
+          <div id="shared-files-list" class="item-list"></div>
+        </section>
+      </div>
+
+      <!-- Right Column: Live Clipboard -->
+      <div class="column-stack">
+        <section class="card">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <h2 class="card-title">Clipboard</h2>
+              <span id="clipboard-count" class="count-badge">0</span>
+            </div>
+            <span class="card-hint">Instant text &amp; links</span>
+          </div>
+
+          <form id="clipboard-form" class="clip-composer">
+            <textarea
+              id="clipboard-input"
+              class="clip-input"
+              placeholder="Paste a link, code snippet, or note to send to iPhone..."
+              maxlength="60000"
+            ></textarea>
+            <div class="clip-composer-bar">
+              <span class="shortcut-hint">Ctrl / ⌘ + Enter to send</span>
+              <button id="clipboard-send-btn" type="submit" class="btn-primary">Send Text</button>
+            </div>
+          </form>
+
+          <div id="clipboard-list" class="item-list"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- Full-window Drag Overlay -->
+  <div id="window-drop-overlay" class="window-drop-overlay" hidden>
+    <div class="window-drop-inner">
+      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 16V4"/>
+        <path d="m7 9 5-5 5 5"/>
+        <path d="M20 16.5v2a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-2"/>
+      </svg>
+      <strong>Drop files to send to iPhone</strong>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  "use strict";
+
+  const state = {
+    authenticated: false,
+    deviceName: "iPhone",
+    etag: null,
+    sharedFiles: [],
+    receivedFiles: [],
+    clipboard: [],
+    uploads: [],
+    activeUploadCount: 0,
+    maxConcurrentUploads: 2,
+    pollTimer: null,
+    consecutivePollErrors: 0,
+    dragDepth: 0
+  };
+
+  // DOM References
+  const authView = document.getElementById("auth-view");
+  const authHeading = document.getElementById("auth-heading");
+  const authSubtitle = document.getElementById("auth-subtitle");
+  const pinForm = document.getElementById("pin-form");
+  const pinInputs = Array.from(document.querySelectorAll(".pin-digit"));
+  const pinSubmit = document.getElementById("pin-submit");
+  const authError = document.getElementById("auth-error");
+
+  const portalView = document.getElementById("portal-view");
+  const deviceSubtitle = document.getElementById("device-subtitle");
+  const connectionPill = document.getElementById("connection-pill");
+  const connectionText = document.getElementById("connection-text");
+  const logoutBtn = document.getElementById("logout-btn");
+
+  const dropzone = document.getElementById("dropzone");
+  const browseBtn = document.getElementById("browse-btn");
+  const fileInput = document.getElementById("file-input");
+  const uploadQueueWrap = document.getElementById("upload-queue-wrap");
+  const uploadQueueEl = document.getElementById("upload-queue");
+  const receivedWrap = document.getElementById("received-on-iphone-wrap");
+  const receivedListEl = document.getElementById("received-on-iphone-list");
+
+  const sharedCountEl = document.getElementById("shared-count");
+  const sharedListEl = document.getElementById("shared-files-list");
+
+  const clipboardCountEl = document.getElementById("clipboard-count");
+  const clipboardForm = document.getElementById("clipboard-form");
+  const clipboardInput = document.getElementById("clipboard-input");
+  const clipboardSendBtn = document.getElementById("clipboard-send-btn");
+  const clipboardListEl = document.getElementById("clipboard-list");
+
+  const windowDropOverlay = document.getElementById("window-drop-overlay");
+  const toastEl = document.getElementById("toast");
+
+  let toastTimer = null;
+
+  // ---- Utilities ----
+
+  function showToast(message) {
+    toastEl.textContent = message;
+    toastEl.classList.add("visible");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("visible"), 2600);
+  }
+
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let idx = 0;
+    let value = bytes;
+    while (value >= 1000 && idx < units.length - 1) {
+      value /= 1000;
+      idx += 1;
+    }
+    const decimals = idx === 0 ? 0 : (value < 10 ? 2 : (value < 100 ? 1 : 0));
+    return value.toFixed(decimals) + " " + units[idx];
+  }
+
+  function formatSpeed(bps) {
+    if (!Number.isFinite(bps) || bps <= 1) return "";
+    return formatBytes(bps) + "/s";
+  }
+
+  function formatRelativeTime(unixSeconds) {
+    const diff = Math.max(0, Math.floor(Date.now() / 1000 - unixSeconds));
+    if (diff < 10) return "just now";
+    if (diff < 60) return diff + "s ago";
+    const mins = Math.floor(diff / 60);
+    if (mins < 60) return mins + "m ago";
+    const hrs = Math.floor(mins / 60);
+    return hrs + "h ago";
+  }
+
+  function makeSvgIcon(kind) {
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("width", "18");
+    svg.setAttribute("height", "18");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.8");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+
+    const addPath = (d) => {
+      const p = document.createElementNS(svgNS, "path");
+      p.setAttribute("d", d);
+      svg.appendChild(p);
+    };
+
+    if (kind === "image") {
+      const r = document.createElementNS(svgNS, "rect");
+      r.setAttribute("x", "3"); r.setAttribute("y", "3");
+      r.setAttribute("width", "18"); r.setAttribute("height", "18"); r.setAttribute("rx", "3");
+      svg.appendChild(r);
+      addPath("m3 16 5-5 4 4 3-3 6 6");
+      const c = document.createElementNS(svgNS, "circle");
+      c.setAttribute("cx", "8.5"); c.setAttribute("cy", "8.5"); c.setAttribute("r", "1.5");
+      svg.appendChild(c);
+    } else if (kind === "video") {
+      const r = document.createElementNS(svgNS, "rect");
+      r.setAttribute("x", "2.5"); r.setAttribute("y", "5");
+      r.setAttribute("width", "19"); r.setAttribute("height", "14"); r.setAttribute("rx", "2.5");
+      svg.appendChild(r);
+      addPath("m10 9.5 5 2.5-5 2.5z");
+    } else if (kind === "check") {
+      addPath("M20 6 9 17l-5-5");
+    } else if (kind === "download") {
+      addPath("M12 4v12");
+      addPath("m7 11 5 5 5-5");
+      addPath("M4 19h16");
+    } else if (kind === "upload") {
+      addPath("M12 16V4");
+      addPath("m7 9 5-5 5 5");
+      addPath("M4 19h16");
+    } else {
+      addPath("M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z");
+      addPath("M14 2v6h6");
+    }
+    return svg;
+  }
+
+  function fileIconKind(mimeType, name) {
+    const m = (mimeType || "").toLowerCase();
+    if (m.startsWith("image/")) return "image";
+    if (m.startsWith("video/")) return "video";
+    const ext = (name || "").split(".").pop().toLowerCase();
+    if (["jpg", "jpeg", "png", "gif", "heic", "webp"].includes(ext)) return "image";
+    if (["mov", "mp4", "m4v", "webm", "mkv"].includes(ext)) return "video";
+    return "file";
+  }
+
+  async function copyTextReliable(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (_) {}
+    }
+    // Fallback for plain HTTP LAN origins (e.g., http://192.168.x.x)
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    ta.style.top = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (_) {
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  // ---- Authentication ----
+
+  function showAuthScreen(errorMessage) {
+    state.authenticated = false;
+    state.etag = null;
+    stopPolling();
+    portalView.hidden = true;
+    authView.hidden = false;
+    authHeading.textContent = "Connect to DropPort";
+    authSubtitle.textContent = "Enter the 6-digit PIN shown on your iPhone, or scan the QR code.";
+    pinSubmit.disabled = false;
+    pinSubmit.textContent = "Connect";
+
+    if (errorMessage) {
+      authError.textContent = errorMessage;
+      authError.hidden = false;
+    } else {
+      authError.hidden = true;
+    }
+
+    pinInputs.forEach((el) => { el.value = ""; });
+    setTimeout(() => pinInputs[0].focus(), 40);
+  }
+
+  function enterPortal(deviceName, skipImmediatePoll) {
+    state.authenticated = true;
+    state.deviceName = deviceName || "iPhone";
+    deviceSubtitle.textContent = "Connected to " + state.deviceName + " · Direct Wi-Fi";
+    authView.hidden = true;
+    portalView.hidden = false;
+    setConnectionStatus(true);
+    if (!skipImmediatePoll) {
+      pollState(true);
+    }
+    schedulePolling();
+  }
+
+  function setConnectionStatus(online) {
+    if (online) {
+      connectionPill.classList.remove("offline");
+      connectionText.textContent = "Connected";
+    } else {
+      connectionPill.classList.add("offline");
+      connectionText.textContent = "Portal Closed";
+    }
+  }
+
+  async function submitAuth(payload) {
+    authError.hidden = true;
+    pinSubmit.disabled = true;
+    pinSubmit.textContent = "Connecting...";
+
+    try {
+      const res = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        credentials: "same-origin"
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.authenticated) {
+        enterPortal(data.deviceName);
+        return true;
+      }
+      showAuthScreen(data.error || "Invalid PIN or session token.");
+      return false;
+    } catch (_) {
+      showAuthScreen("Cannot reach DropPort on iPhone. Check that the portal is running.");
+      return false;
+    }
+  }
+
+  // Wire up 6-digit PIN boxes
+  pinInputs.forEach((input, idx) => {
+    input.addEventListener("input", () => {
+      const digits = input.value.replace(/\D/g, "");
+      if (digits.length > 1) {
+        fillPINFromString(digits);
+        return;
+      }
+      input.value = digits;
+      if (digits && idx < pinInputs.length - 1) {
+        pinInputs[idx + 1].focus();
+      }
+      const code = currentPIN();
+      if (code.length === 6) {
+        submitAuth({ pin: code });
+      }
+    });
+
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Backspace" && !input.value && idx > 0) {
+        pinInputs[idx - 1].value = "";
+        pinInputs[idx - 1].focus();
+      }
+    });
+
+    input.addEventListener("paste", (e) => {
+      e.preventDefault();
+      const pasted = (e.clipboardData || window.clipboardData).getData("text");
+      fillPINFromString(pasted);
+    });
+  });
+
+  function fillPINFromString(raw) {
+    const digits = (raw || "").replace(/\D/g, "").slice(0, 6);
+    pinInputs.forEach((el, i) => { el.value = digits[i] || ""; });
+    const nextIdx = Math.min(digits.length, 5);
+    pinInputs[nextIdx].focus();
+    if (digits.length === 6) {
+      submitAuth({ pin: digits });
+    }
+  }
+
+  function currentPIN() {
+    return pinInputs.map((el) => el.value).join("");
+  }
+
+  pinForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const pin = currentPIN();
+    if (pin.length < 6) {
+      authError.textContent = "Enter all 6 digits of the pairing PIN.";
+      authError.hidden = false;
+      return;
+    }
+    submitAuth({ pin });
+  });
+
+  logoutBtn.addEventListener("click", async () => {
+    try {
+      await fetch("/api/logout", { method: "POST", credentials: "same-origin" });
+    } catch (_) {}
+    showAuthScreen();
+    showToast("Session locked");
+  });
+
+  // ---- State Sync & Polling ----
+
+  function stopPolling() {
+    if (state.pollTimer) {
+      clearTimeout(state.pollTimer);
+      state.pollTimer = null;
+    }
+  }
+
+  function schedulePolling() {
+    stopPolling();
+    if (!state.authenticated) return;
+    const delay = document.visibilityState === "visible" ? 1200 : 4000;
+    state.pollTimer = setTimeout(async () => {
+      await pollState(false);
+      schedulePolling();
+    }, delay);
+  }
+
+  async function pollState(force) {
+    if (!state.authenticated) return;
+    const headers = {};
+    if (!force && state.etag) {
+      headers["If-None-Match"] = state.etag;
+    }
+
+    try {
+      const res = await fetch("/api/state", {
+        method: "GET",
+        headers,
+        credentials: "same-origin",
+        cache: "no-store"
+      });
+
+      if (res.status === 401) {
+        showAuthScreen("Session expired or rotated on iPhone. Enter the new PIN or rescan the QR code.");
+        return;
+      }
+
+      if (res.status === 304) {
+        state.consecutivePollErrors = 0;
+        setConnectionStatus(true);
+        return;
+      }
+
+      if (!res.ok) {
+        throw new Error("HTTP " + res.status);
+      }
+
+      state.consecutivePollErrors = 0;
+      setConnectionStatus(true);
+      const etag = res.headers.get("ETag");
+      if (etag) state.etag = etag;
+
+      const data = await res.json();
+      state.deviceName = data.deviceName || state.deviceName;
+      deviceSubtitle.textContent = "Connected to " + state.deviceName + " · Direct Wi-Fi";
+      state.sharedFiles = Array.isArray(data.sharedFiles) ? data.sharedFiles : [];
+      state.receivedFiles = Array.isArray(data.receivedFiles) ? data.receivedFiles : [];
+      state.clipboard = Array.isArray(data.clipboard) ? data.clipboard : [];
+
+      renderSharedFiles();
+      renderReceivedOnPhone();
+      renderClipboard();
+    } catch (_) {
+      state.consecutivePollErrors += 1;
+      if (state.consecutivePollErrors >= 2) {
+        setConnectionStatus(false);
+      }
+    }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (state.authenticated && document.visibilityState === "visible") {
+      pollState(false);
+      schedulePolling();
+    }
+  });
+
+  // ---- Rendering (Strict textContent — zero untrusted innerHTML) ----
+
+  function renderSharedFiles() {
+    sharedCountEl.textContent = String(state.sharedFiles.length);
+    sharedListEl.textContent = "";
+
+    if (state.sharedFiles.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "No files shared from iPhone yet. Pick photos or files in DropPort on your iPhone and they will appear here instantly.";
+      sharedListEl.appendChild(empty);
+      return;
+    }
+
+    for (const file of state.sharedFiles) {
+      const row = document.createElement("div");
+      row.className = "file-row";
+
+      const icon = document.createElement("div");
+      icon.className = "file-icon";
+      icon.appendChild(makeSvgIcon(fileIconKind(file.mimeType, file.name)));
+
+      const meta = document.createElement("div");
+      meta.className = "file-meta";
+
+      const nameEl = document.createElement("div");
+      nameEl.className = "file-name";
+      nameEl.textContent = file.name;
+      nameEl.title = file.name;
+
+      const subEl = document.createElement("div");
+      subEl.className = "file-sub";
+      const dlText = file.downloads > 0 ? " · " + file.downloads + " saved" : "";
+      subEl.textContent = formatBytes(file.size) + dlText;
+
+      meta.appendChild(nameEl);
+      meta.appendChild(subEl);
+
+      const dlBtn = document.createElement("a");
+      dlBtn.className = "btn-ghost";
+      dlBtn.href = file.downloadPath;
+      dlBtn.setAttribute("download", file.name);
+      dlBtn.appendChild(makeSvgIcon("download"));
+      const label = document.createElement("span");
+      label.textContent = "Download";
+      dlBtn.appendChild(label);
+
+      row.appendChild(icon);
+      row.appendChild(meta);
+      row.appendChild(dlBtn);
+      sharedListEl.appendChild(row);
+    }
+  }
+
+  function renderReceivedOnPhone() {
+    if (state.receivedFiles.length === 0) {
+      receivedWrap.hidden = true;
+      return;
+    }
+    receivedWrap.hidden = false;
+    receivedListEl.textContent = "";
+
+    for (const file of state.receivedFiles.slice(0, 8)) {
+      const row = document.createElement("div");
+      row.className = "file-row";
+
+      const icon = document.createElement("div");
+      icon.className = "file-icon received";
+      icon.appendChild(makeSvgIcon("check"));
+
+      const meta = document.createElement("div");
+      meta.className = "file-meta";
+
+      const nameEl = document.createElement("div");
+      nameEl.className = "file-name";
+      nameEl.textContent = file.name;
+      nameEl.title = file.name;
+
+      const subEl = document.createElement("div");
+      subEl.className = "file-sub";
+      subEl.textContent = formatBytes(file.size) + " · " + formatRelativeTime(file.receivedAt);
+
+      meta.appendChild(nameEl);
+      meta.appendChild(subEl);
+
+      row.appendChild(icon);
+      row.appendChild(meta);
+      receivedListEl.appendChild(row);
+    }
+  }
+
+  function renderClipboard() {
+    clipboardCountEl.textContent = String(state.clipboard.length);
+    clipboardListEl.textContent = "";
+
+    if (state.clipboard.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "Send links or text snippets either way — they sync instantly across both screens.";
+      clipboardListEl.appendChild(empty);
+      return;
+    }
+
+    for (const entry of state.clipboard) {
+      const card = document.createElement("div");
+      card.className = "clip-card";
+
+      const head = document.createElement("div");
+      head.className = "clip-card-head";
+
+      const tag = document.createElement("span");
+      tag.className = "origin-tag " + (entry.origin === "iphone" ? "iphone" : "browser");
+      tag.textContent = entry.origin === "iphone" ? state.deviceName : "Browser";
+
+      const time = document.createElement("span");
+      time.className = "clip-time";
+      time.textContent = formatRelativeTime(entry.createdAt);
+
+      head.appendChild(tag);
+      head.appendChild(time);
+
+      const body = document.createElement("p");
+      body.className = "clip-body";
+      appendTextWithSafeLinks(body, entry.text);
+
+      const actions = document.createElement("div");
+      actions.className = "clip-actions";
+
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "btn-ghost";
+      copyBtn.textContent = "Copy";
+      copyBtn.addEventListener("click", async () => {
+        const ok = await copyTextReliable(entry.text);
+        if (ok) {
+          copyBtn.textContent = "Copied";
+          showToast("Copied to clipboard");
+          setTimeout(() => { copyBtn.textContent = "Copy"; }, 1600);
+        } else {
+          showToast("Could not access clipboard automatically");
+        }
+      });
+
+      actions.appendChild(copyBtn);
+
+      card.appendChild(head);
+      card.appendChild(body);
+      card.appendChild(actions);
+      clipboardListEl.appendChild(card);
+    }
+  }
+
+  function appendTextWithSafeLinks(container, text) {
+    const urlPattern = /(https?:\/\/[^\s]+)/g;
+    let lastIndex = 0;
+    let match;
+    while ((match = urlPattern.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        container.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+      }
+      const rawUrl = match[0];
+      const a = document.createElement("a");
+      a.href = rawUrl;
+      a.textContent = rawUrl;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      container.appendChild(a);
+      lastIndex = match.index + rawUrl.length;
+    }
+    if (lastIndex < text.length) {
+      container.appendChild(document.createTextNode(text.slice(lastIndex)));
+    }
+  }
+
+  // ---- Streaming File Uploads (PUT /api/upload) ----
+
+  function enqueueFiles(fileList) {
+    if (!state.authenticated) return;
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+
+    for (const file of files) {
+      state.uploads.unshift({
+        id: Math.random().toString(36).slice(2),
+        file,
+        status: "queued",
+        loaded: 0,
+        total: file.size,
+        speed: 0,
+        error: null,
+        xhr: null
+      });
+    }
+    renderUploadQueue();
+    pumpUploadQueue();
+  }
+
+  function pumpUploadQueue() {
+    while (state.activeUploadCount < state.maxConcurrentUploads) {
+      const next = state.uploads.slice().reverse().find((item) => item.status === "queued");
+      if (!next) break;
+      startStreamingUpload(next);
+    }
+  }
+
+  function startStreamingUpload(job) {
+    job.status = "uploading";
+    state.activeUploadCount += 1;
+    renderUploadQueue();
+
+    const xhr = new XMLHttpRequest();
+    job.xhr = xhr;
+    const startedAt = performance.now();
+
+    xhr.open("PUT", "/api/upload", true);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("Content-Type", job.file.type || "application/octet-stream");
+    xhr.setRequestHeader("X-DropPort-Filename", encodeURIComponent(job.file.name));
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) {
+        job.loaded = ev.loaded;
+        job.total = ev.total;
+        const elapsedSec = Math.max(0.08, (performance.now() - startedAt) / 1000);
+        job.speed = ev.loaded / elapsedSec;
+        renderUploadQueue();
+      }
+    };
+
+    xhr.onload = () => {
+      state.activeUploadCount = Math.max(0, state.activeUploadCount - 1);
+      job.xhr = null;
+      if (xhr.status >= 200 && xhr.status < 300) {
+        job.status = "done";
+        job.loaded = job.total;
+        renderUploadQueue();
+        showToast("Sent " + job.file.name);
+        pollState(true);
+        setTimeout(() => {
+          state.uploads = state.uploads.filter((u) => u.id !== job.id);
+          renderUploadQueue();
+        }, 2800);
+      } else if (xhr.status === 401) {
+        job.status = "error";
+        job.error = "Session expired";
+        showAuthScreen("Session expired on iPhone. Reconnect to continue.");
+      } else {
+        let msg = "Upload failed (" + xhr.status + ")";
+        try {
+          const parsed = JSON.parse(xhr.responseText);
+          if (parsed && parsed.error) msg = parsed.error;
+        } catch (_) {}
+        job.status = "error";
+        job.error = msg;
+        renderUploadQueue();
+      }
+      pumpUploadQueue();
+    };
+
+    xhr.onerror = () => {
+      state.activeUploadCount = Math.max(0, state.activeUploadCount - 1);
+      job.xhr = null;
+      job.status = "error";
+      job.error = "Connection interrupted";
+      renderUploadQueue();
+      pumpUploadQueue();
+    };
+
+    xhr.onabort = () => {
+      state.activeUploadCount = Math.max(0, state.activeUploadCount - 1);
+      job.xhr = null;
+      state.uploads = state.uploads.filter((u) => u.id !== job.id);
+      renderUploadQueue();
+      pumpUploadQueue();
+    };
+
+    // Pass raw File directly so the browser streams chunks from disk without buffering in RAM.
+    xhr.send(job.file);
+  }
+
+  function renderUploadQueue() {
+    if (state.uploads.length === 0) {
+      uploadQueueWrap.hidden = true;
+      return;
+    }
+    uploadQueueWrap.hidden = false;
+    uploadQueueEl.textContent = "";
+
+    for (const job of state.uploads) {
+      const row = document.createElement("div");
+      row.className = "file-row";
+
+      const icon = document.createElement("div");
+      icon.className = "file-icon" + (job.status === "done" ? " received" : "");
+      icon.appendChild(makeSvgIcon(job.status === "done" ? "check" : "upload"));
+
+      const meta = document.createElement("div");
+      meta.className = "file-meta";
+
+      const nameEl = document.createElement("div");
+      nameEl.className = "file-name";
+      nameEl.textContent = job.file.name;
+
+      const subEl = document.createElement("div");
+      subEl.className = "file-sub";
+      const pct = job.total > 0 ? Math.min(100, Math.round((job.loaded / job.total) * 100)) : 100;
+
+      if (job.status === "queued") {
+        subEl.textContent = "Queued · " + formatBytes(job.total);
+      } else if (job.status === "uploading") {
+        const sp = formatSpeed(job.speed);
+        subEl.textContent = pct + "% · " + formatBytes(job.loaded) + " / " + formatBytes(job.total) + (sp ? " · " + sp : "");
+      } else if (job.status === "done") {
+        subEl.textContent = "Saved on iPhone · " + formatBytes(job.total);
+      } else {
+        subEl.textContent = job.error || "Failed";
+      }
+
+      const progressWrap = document.createElement("div");
+      progressWrap.className = "progress-wrap";
+      const fill = document.createElement("div");
+      fill.className = "progress-fill" + (job.status === "done" ? " done" : (job.status === "error" ? " error" : ""));
+      fill.style.width = (job.status === "done" ? 100 : pct) + "%";
+      progressWrap.appendChild(fill);
+
+      meta.appendChild(nameEl);
+      meta.appendChild(subEl);
+      meta.appendChild(progressWrap);
+
+      row.appendChild(icon);
+      row.appendChild(meta);
+
+      if (job.status === "uploading" || job.status === "queued") {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn-ghost";
+        cancelBtn.textContent = "Cancel";
+        cancelBtn.addEventListener("click", () => {
+          if (job.xhr) {
+            job.xhr.abort();
+          } else {
+            state.uploads = state.uploads.filter((u) => u.id !== job.id);
+            renderUploadQueue();
+          }
+        });
+        row.appendChild(cancelBtn);
+      } else if (job.status === "error") {
+        const dismissBtn = document.createElement("button");
+        dismissBtn.type = "button";
+        dismissBtn.className = "btn-ghost";
+        dismissBtn.textContent = "Dismiss";
+        dismissBtn.addEventListener("click", () => {
+          state.uploads = state.uploads.filter((u) => u.id !== job.id);
+          renderUploadQueue();
+        });
+        row.appendChild(dismissBtn);
+      }
+
+      uploadQueueEl.appendChild(row);
+    }
+  }
+
+  // ---- Dropzone & Drag-and-Drop ----
+
+  browseBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    fileInput.click();
+  });
+
+  dropzone.addEventListener("click", () => fileInput.click());
+  dropzone.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      fileInput.click();
+    }
+  });
+
+  fileInput.addEventListener("change", () => {
+    if (fileInput.files && fileInput.files.length > 0) {
+      enqueueFiles(fileInput.files);
+      fileInput.value = "";
+    }
+  });
+
+  function hasFilePayload(e) {
+    return e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+  }
+
+  window.addEventListener("dragenter", (e) => {
+    if (!state.authenticated || !hasFilePayload(e)) return;
+    e.preventDefault();
+    state.dragDepth += 1;
+    windowDropOverlay.hidden = false;
+    dropzone.classList.add("drag-active");
+  });
+
+  window.addEventListener("dragover", (e) => {
+    if (!state.authenticated || !hasFilePayload(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  });
+
+  window.addEventListener("dragleave", (e) => {
+    if (!state.authenticated) return;
+    state.dragDepth = Math.max(0, state.dragDepth - 1);
+    if (state.dragDepth === 0) {
+      windowDropOverlay.hidden = true;
+      dropzone.classList.remove("drag-active");
+    }
+  });
+
+  window.addEventListener("drop", (e) => {
+    if (!state.authenticated) return;
+    e.preventDefault();
+    state.dragDepth = 0;
+    windowDropOverlay.hidden = true;
+    dropzone.classList.remove("drag-active");
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      enqueueFiles(e.dataTransfer.files);
+    }
+  });
+
+  // ---- Clipboard Form ----
+
+  async function submitClipboard() {
+    const text = clipboardInput.value.trim();
+    if (!text) return;
+
+    clipboardSendBtn.disabled = true;
+    try {
+      const res = await fetch("/api/clipboard", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+        credentials: "same-origin"
+      });
+      if (res.status === 401) {
+        showAuthScreen("Session expired on iPhone.");
+        return;
+      }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || "Could not send clipboard text");
+        return;
+      }
+      clipboardInput.value = "";
+      showToast("Sent to iPhone");
+      await pollState(true);
+    } catch (_) {
+      showToast("Could not reach iPhone");
+    } finally {
+      clipboardSendBtn.disabled = false;
+    }
+  }
+
+  clipboardForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitClipboard();
+  });
+
+  clipboardInput.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      submitClipboard();
+    }
+  });
+
+  // ---- Boot Sequence ----
+
+  async function boot() {
+    const params = new URLSearchParams(window.location.search);
+    const qrToken = params.get("token");
+
+    if (qrToken) {
+      // Immediately strip the session token from the browser address bar and history.
+      try {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      } catch (_) {}
+
+      authHeading.textContent = "Connecting...";
+      authSubtitle.textContent = "Verifying QR session token with your iPhone.";
+      await submitAuth({ token: qrToken });
+      return;
+    }
+
+    // Check if an existing HttpOnly session cookie is already valid.
+    try {
+      const res = await fetch("/api/state", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store"
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const etag = res.headers.get("ETag");
+        if (etag) state.etag = etag;
+        state.sharedFiles = Array.isArray(data.sharedFiles) ? data.sharedFiles : [];
+        state.receivedFiles = Array.isArray(data.receivedFiles) ? data.receivedFiles : [];
+        state.clipboard = Array.isArray(data.clipboard) ? data.clipboard : [];
+        enterPortal(data.deviceName || "iPhone", true);
+        renderSharedFiles();
+        renderReceivedOnPhone();
+        renderClipboard();
+        return;
+      }
+    } catch (_) {}
+
+    showAuthScreen();
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>
