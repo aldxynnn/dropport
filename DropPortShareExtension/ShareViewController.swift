@@ -1,5 +1,4 @@
 import Foundation
-import ObjectiveC
 import Observation
 import SwiftUI
 import UIKit
@@ -478,6 +477,7 @@ private struct ShareExtensionSheetView: View {
 final class ShareViewController: UIViewController {
     private let viewModel = ShareExtensionViewModel()
     private var stagingTask: Task<Void, Never>?
+    private var isCompleting = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -511,32 +511,36 @@ final class ShareViewController: UIViewController {
     }
 
     private func completeExtension() {
+        guard !isCompleting else { return }
+        isCompleting = true
         stagingTask?.cancel()
         extensionContext?.completeRequest(returningItems: nil)
     }
 
     private func openHostAppAndComplete() {
+        guard !isCompleting else { return }
         let deepLink = DropPortSharedConfig.handoffDeepLink
-        let selector = NSSelectorFromString("openURL:options:completionHandler:")
 
         var responder: UIResponder? = self
         while let current = responder {
-            if current.responds(to: selector),
-               let methodIMP = class_getMethodImplementation(type(of: current), selector) {
-                typealias OpenURLFunc = @convention(c) (
-                    AnyObject,
-                    Selector,
-                    NSURL,
-                    NSDictionary,
-                    (@convention(block) (Bool) -> Void)?
-                ) -> Void
-                let openURL = unsafeBitCast(methodIMP, to: OpenURLFunc.self)
-                openURL(current, selector, deepLink as NSURL, NSDictionary(), nil)
-                break
+            if let application = current as? UIApplication {
+                application.open(deepLink, options: [:]) { [weak self] _ in
+                    self?.completeExtension()
+                }
+                return
             }
             responder = current.next
         }
 
-        extensionContext?.completeRequest(returningItems: nil)
+        // Fallback if UIApplication is not reachable on the responder chain.
+        if let extensionContext {
+            extensionContext.open(deepLink) { [weak self] _ in
+                Task { @MainActor in
+                    self?.completeExtension()
+                }
+            }
+        } else {
+            completeExtension()
+        }
     }
 }

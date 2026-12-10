@@ -4,12 +4,36 @@
   <p><strong>Local, zero-install AirDrop bridge between iPhone and any browser over Wi-Fi.</strong></p>
   <p>
     <a href="https://github.com/aldxynnn/dropport/actions/workflows/ios-ci.yml"><img src="https://github.com/aldxynnn/dropport/actions/workflows/ios-ci.yml/badge.svg" alt="iOS CI" /></a>
-    <a href="https://github.com/aldxynnn/dropport/releases/tag/v2.0.0"><img src="https://img.shields.io/badge/Release-v2.0.0-0A66FF" alt="Release v2.0.0" /></a>
+    <a href="https://github.com/aldxynnn/dropport/releases/tag/v2.0.1"><img src="https://img.shields.io/badge/Release-v2.0.1-0A66FF" alt="Release v2.0.1" /></a>
     <img src="https://img.shields.io/badge/iOS-18.0%2B-0A66FF" alt="iOS 18.0+" />
     <img src="https://img.shields.io/badge/Swift-6%20%2F%20SwiftUI-F05138" alt="Swift 6 / SwiftUI" />
     <img src="https://img.shields.io/badge/Dependencies-Zero-16A34A" alt="Zero Dependencies" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6E6E73" alt="MIT License" /></a>
   </p>
+</div>
+
+---
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center" valign="top">
+        <img src="docs/screenshots/ios-portal.png" alt="DropPort iOS App — Live Portal, QR Code & Pairing PIN" width="230" />
+        <br />
+        <sub><strong>iOS Portal</strong> · QR &amp; 6-digit PIN pairing</sub>
+      </td>
+      <td align="center" valign="top">
+        <img src="docs/screenshots/dynamic-island.jpg" alt="DropPort Dynamic Island Live Activity & iOS Share Sheet Extension" width="230" />
+        <br />
+        <sub><strong>Dynamic Island &amp; Share Sheet</strong> · Live status &amp; handoff</sub>
+      </td>
+      <td align="center" valign="top">
+        <img src="docs/screenshots/web-portal.png" alt="DropPort Web Portal — Drag-and-Drop Uploads, Streaming ZIP & Live Clipboard" width="420" />
+        <br />
+        <sub><strong>Zero-Install Web Portal</strong> · Drag &amp; drop, streaming <code>.zip</code> &amp; clipboard</sub>
+      </td>
+    </tr>
+  </table>
 </div>
 
 ---

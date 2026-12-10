@@ -134,7 +134,7 @@ jobs:
           plutil -p "$APP_PATH/Info.plist" | grep -q "UIFileSharingEnabled"
           plutil -p "$APP_PATH/Info.plist" | grep -q "NSSupportsLiveActivities"
           plutil -p "$APP_PATH/Info.plist" | grep -q "dropport"
-          plutil -p "$APP_PATH/Info.plist" | grep -q '"2.0.0"'
+          plutil -p "$APP_PATH/Info.plist" | grep -q '"2.0.1"'
 
           plutil -p "$SHARE_EXT_PATH/Info.plist" | grep -q "com.apple.share-services"
           plutil -p "$SHARE_EXT_PATH/Info.plist" | grep -q "com.aldxynnn.DropPort.ShareExtension"
@@ -142,21 +142,21 @@ jobs:
           plutil -p "$LIVE_ACTIVITY_PATH/Info.plist" | grep -q "com.apple.widgetkit-extension"
           plutil -p "$LIVE_ACTIVITY_PATH/Info.plist" | grep -q "com.aldxynnn.DropPort.LiveActivity"
 
-          rm -rf build/ipa build/DropPort-v2.0.0-unsigned.ipa
+          rm -rf build/ipa build/DropPort-v2.0.1-unsigned.ipa
           mkdir -p build/ipa/Payload
           cp -R "$APP_PATH" build/ipa/Payload/DropPort.app
-          (cd build/ipa && zip -r -y "../DropPort-v2.0.0-unsigned.ipa" Payload >/dev/null)
+          (cd build/ipa && zip -r -y "../DropPort-v2.0.1-unsigned.ipa" Payload >/dev/null)
 
           echo "Embedded PlugIns verified inside IPA:"
-          unzip -l build/DropPort-v2.0.0-unsigned.ipa | grep "\.appex/Info\.plist"
-          ls -lh build/DropPort-v2.0.0-unsigned.ipa
-          shasum -a 256 build/DropPort-v2.0.0-unsigned.ipa
+          unzip -l build/DropPort-v2.0.1-unsigned.ipa | grep "\.appex/Info\.plist"
+          ls -lh build/DropPort-v2.0.1-unsigned.ipa
+          shasum -a 256 build/DropPort-v2.0.1-unsigned.ipa
 
       - name: Upload Unsigned IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DropPort-v2.0.0-unsigned-ipa
-          path: build/DropPort-v2.0.0-unsigned.ipa
+          name: DropPort-v2.0.1-unsigned-ipa
+          path: build/DropPort-v2.0.1-unsigned.ipa
           retention-days: 30
           if-no-files-found: error
 
