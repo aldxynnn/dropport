@@ -83,11 +83,11 @@ final class PortalController {
     private static let idleBackgroundGraceSeconds: UInt64 = 20
 
     init(
-        historyStore: TransferHistoryStore = TransferHistoryStore(),
+        historyStore: TransferHistoryStore? = nil,
         shareHandoffStore: ShareHandoffStore = ShareHandoffStore()
     ) {
         let initialCredentials = SessionCredentials.generate()
-        self.historyStore = historyStore
+        self.historyStore = historyStore ?? TransferHistoryStore()
         self.shareHandoffStore = shareHandoffStore
         self.credentials = initialCredentials
         self.authenticator = SessionAuthenticator(credentials: initialCredentials)
