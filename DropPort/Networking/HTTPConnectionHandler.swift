@@ -17,8 +17,10 @@ nonisolated struct LocalHTTPServerHandlers: Sendable {
     let authenticator: SessionAuthenticator
     let portalHTMLData: Data
     let stateSnapshot: @Sendable () async -> PortalStateSnapshot
+    let allSharedFiles: @Sendable () async -> [SharedFileItem]
     let lookupSharedFile: @Sendable (UUID) async -> SharedFileItem?
     let recordDownloadCompleted: @Sendable (UUID) async -> Void
+    let recordArchiveDownloadCompleted: @Sendable ([UUID]) async -> Void
     let prepareUploadDestination: @Sendable (_ sanitizedFilename: String, _ expectedBytes: Int64) throws -> PreparedUpload
     let finalizeUpload: @Sendable (_ tempURL: URL, _ sanitizedFilename: String, _ byteCount: Int64) async throws -> ReceivedFileItem
     let addClipboardText: @Sendable (_ text: String) async -> ClipboardEntry
@@ -54,6 +56,7 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
     private var activeUploadTempURL: URL?
     private var activeUploadTransfer: ActiveTransfer?
     private var activeDownloadHandle: FileHandle?
+    private var activeArchiveProducer: StreamingZIPProducer?
     private var activeDownloadTransfer: ActiveTransfer?
 
     init(
@@ -229,6 +232,9 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
             handleUploadRequest(request, bodyPrefix: bodyPrefix)
         case (.post, "/api/clipboard"):
             handleClipboardPostRequest(request, bodyPrefix: bodyPrefix)
+        case (.get, "/api/files/archive.zip"),
+             (.head, "/api/files/archive.zip"):
+            handleArchiveDownloadRequest(request)
         case (.get, let path) where path.hasPrefix("/api/files/"),
              (.head, let path) where path.hasPrefix("/api/files/"):
             let idString = String(path.dropFirst("/api/files/".count))
@@ -699,6 +705,207 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
         }
     }
 
+    // MARK: - Streaming Multi-File Archive Download (GET /api/files/archive.zip)
+
+    private func handleArchiveDownloadRequest(_ request: HTTPRequestHeader) {
+        let isHead = request.method == .head
+
+        Task { [weak self] in
+            guard let self else { return }
+            let items = await self.handlers.allSharedFiles()
+            self.queue.async { [weak self] in
+                guard let self, !self.isClosed else { return }
+                guard !items.isEmpty else {
+                    let response = HTTPResponseBuilder.buildErrorResponse(
+                        status: .notFound,
+                        message: "No files are currently shared."
+                    )
+                    self.sendAndClose(response)
+                    return
+                }
+                self.beginArchiveDownload(items: items, headOnly: isHead)
+            }
+        }
+    }
+
+    private func beginArchiveDownload(items: [SharedFileItem], headOnly: Bool) {
+        let sources = items.map { item in
+            ZIPArchiveEntrySource(
+                id: item.id,
+                fileURL: item.fileURL,
+                displayName: item.displayName,
+                modifiedAt: item.addedAt
+            )
+        }
+
+        let producer: StreamingZIPProducer
+        do {
+            producer = try StreamingZIPProducer(sources: sources)
+        } catch ZIPArchiveError.archiveExceedsSizeLimit {
+            let response = HTTPResponseBuilder.buildErrorResponse(
+                status: .payloadTooLarge,
+                message: "Combined archive exceeds the 4 GB ZIP limit. Download large files individually."
+            )
+            sendAndClose(response)
+            return
+        } catch ZIPArchiveError.fileUnreadable {
+            let response = HTTPResponseBuilder.buildErrorResponse(
+                status: .notFound,
+                message: "One or more shared files could not be read from disk."
+            )
+            sendAndClose(response)
+            return
+        } catch {
+            let response = HTTPResponseBuilder.buildErrorResponse(
+                status: .internalServerError,
+                message: "Unable to prepare ZIP archive."
+            )
+            sendAndClose(response)
+            return
+        }
+
+        let archiveFilename = "DropPort-Archive.zip"
+        let totalBytes = producer.totalArchiveBytes
+        let headerData = HTTPResponseBuilder.buildHeaderData(
+            status: .ok,
+            contentType: "application/zip",
+            contentLength: totalBytes,
+            extraHeaders: [
+                ("Content-Disposition", FilenameSanitizer.contentDispositionHeader(for: archiveFilename))
+            ]
+        )
+
+        if headOnly {
+            producer.close()
+            sendAndClose(headerData)
+            return
+        }
+
+        activeArchiveProducer = producer
+        let startedAt = Date()
+        let entryLabel = producer.entries.count == 1
+            ? archiveFilename
+            : "\(archiveFilename) (\(producer.entries.count) files)"
+        let transfer = ActiveTransfer(
+            filename: entryLabel,
+            direction: .toBrowser,
+            totalBytes: totalBytes,
+            completedBytes: 0,
+            bytesPerSecond: 0,
+            startedAt: startedAt,
+            status: .active
+        )
+        activeDownloadTransfer = transfer
+        handlers.onTransferUpdate(transfer)
+
+        let includedIDs = producer.includedSourceIDs
+
+        connection.send(
+            content: headerData,
+            contentContext: .defaultMessage,
+            isComplete: false,
+            completion: .contentProcessed { [weak self] error in
+                guard let self, !self.isClosed else { return }
+                if error != nil {
+                    self.cleanupActiveDownload(markStatus: .cancelled)
+                    self.finish(cancelledByPeer: true)
+                    return
+                }
+                self.streamNextArchiveChunk(
+                    includedIDs: includedIDs,
+                    totalToSend: totalBytes,
+                    sentBytes: 0,
+                    startedAt: startedAt,
+                    lastProgressEmit: startedAt
+                )
+            }
+        )
+    }
+
+    private func streamNextArchiveChunk(
+        includedIDs: [UUID],
+        totalToSend: Int64,
+        sentBytes: Int64,
+        startedAt: Date,
+        lastProgressEmit: Date
+    ) {
+        guard !isClosed, let producer = activeArchiveProducer else { return }
+
+        let nextData: Data?
+        do {
+            nextData = try producer.nextChunk(maxBytes: Self.downloadChunkSize)
+        } catch {
+            cleanupActiveDownload(markStatus: .failed)
+            finish(cancelledByPeer: false)
+            return
+        }
+
+        guard let chunk = nextData, !chunk.isEmpty else {
+            finalizeArchiveDownload(includedIDs: includedIDs, totalSent: sentBytes)
+            return
+        }
+
+        let updatedSent = sentBytes + Int64(chunk.count)
+        let isFinalChunk = updatedSent >= totalToSend
+
+        var updatedEmit = lastProgressEmit
+        let now = Date()
+        if now.timeIntervalSince(updatedEmit) >= 0.1 || isFinalChunk {
+            let elapsed = max(0.05, now.timeIntervalSince(startedAt))
+            if var transfer = activeDownloadTransfer {
+                transfer.completedBytes = updatedSent
+                transfer.bytesPerSecond = Double(updatedSent) / elapsed
+                activeDownloadTransfer = transfer
+                handlers.onTransferUpdate(transfer)
+            }
+            updatedEmit = now
+        }
+
+        connection.send(
+            content: chunk,
+            contentContext: isFinalChunk ? .finalMessage : .defaultMessage,
+            isComplete: isFinalChunk,
+            completion: .contentProcessed { [weak self] error in
+                guard let self, !self.isClosed else { return }
+                if error != nil {
+                    self.cleanupActiveDownload(markStatus: .cancelled)
+                    self.finish(cancelledByPeer: true)
+                    return
+                }
+                if isFinalChunk {
+                    self.finalizeArchiveDownload(includedIDs: includedIDs, totalSent: updatedSent)
+                } else {
+                    self.streamNextArchiveChunk(
+                        includedIDs: includedIDs,
+                        totalToSend: totalToSend,
+                        sentBytes: updatedSent,
+                        startedAt: startedAt,
+                        lastProgressEmit: updatedEmit
+                    )
+                }
+            }
+        )
+    }
+
+    private func finalizeArchiveDownload(includedIDs: [UUID], totalSent: Int64) {
+        if let producer = activeArchiveProducer {
+            producer.close()
+            activeArchiveProducer = nil
+        }
+        if var transfer = activeDownloadTransfer {
+            let elapsed = max(0.05, Date().timeIntervalSince(transfer.startedAt))
+            transfer.completedBytes = totalSent
+            transfer.bytesPerSecond = Double(totalSent) / elapsed
+            transfer.status = .completed
+            activeDownloadTransfer = nil
+            handlers.onTransferUpdate(transfer)
+        }
+        Task { [handlers] in
+            await handlers.recordArchiveDownloadCompleted(includedIDs)
+        }
+        finish(cancelledByPeer: false)
+    }
+
     // MARK: - Streaming Download (iPhone -> Browser)
 
     private func handleFileDownloadRequest(_ request: HTTPRequestHeader, fileIDString: String) {
@@ -943,6 +1150,10 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
             try? handle.close()
             activeDownloadHandle = nil
         }
+        if let producer = activeArchiveProducer {
+            producer.close()
+            activeArchiveProducer = nil
+        }
         if var transfer = activeDownloadTransfer {
             transfer.status = markStatus
             activeDownloadTransfer = nil
@@ -1067,6 +1278,10 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
             if let handle = activeDownloadHandle {
                 try? handle.close()
                 activeDownloadHandle = nil
+            }
+            if let producer = activeArchiveProducer {
+                producer.close()
+                activeArchiveProducer = nil
             }
         }
         connection.stateUpdateHandler = nil

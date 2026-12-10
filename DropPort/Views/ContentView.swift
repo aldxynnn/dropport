@@ -1,6 +1,7 @@
 import Foundation
 import PhotosUI
 import QuickLook
+import SwiftData
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -8,6 +9,7 @@ import UniformTypeIdentifiers
 private enum WorkspaceTab: String, CaseIterable, Identifiable {
     case files = "Files"
     case clipboard = "Clipboard"
+    case history = "History"
 
     var id: String { rawValue }
 }
@@ -36,6 +38,7 @@ struct ContentView: View {
                     Picker("Workspace", selection: $activeTab) {
                         Text(filesTabLabel).tag(WorkspaceTab.files)
                         Text(clipboardTabLabel).tag(WorkspaceTab.clipboard)
+                        Text("History").tag(WorkspaceTab.history)
                     }
                     .pickerStyle(.segmented)
 
@@ -44,6 +47,8 @@ struct ContentView: View {
                         filesWorkspace
                     case .clipboard:
                         ClipboardWorkspaceView(controller: controller)
+                    case .history:
+                        HistoryWorkspaceView(controller: controller)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -86,7 +91,10 @@ struct ContentView: View {
             }
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.85), value: controller.bannerNotice?.id)
-        .sensoryFeedback(.success, trigger: controller.isRunning)
+        .sensoryFeedback(.success, trigger: controller.hapticPortalLiveCount)
+        .sensoryFeedback(.impact(weight: .medium, intensity: 0.75), trigger: controller.hapticPeerConnectedCount)
+        .sensoryFeedback(.success, trigger: controller.hapticTransferCompleteCount)
+        .sensoryFeedback(.selection, trigger: controller.hapticClipboardReceivedCount)
         .onChange(of: selectedPhotoItems) { _, newItems in
             guard !newItems.isEmpty else { return }
             let picked = newItems
@@ -115,7 +123,7 @@ struct ContentView: View {
         .quickLookPreview($previewFileURL)
         .sheet(isPresented: $isShowingSecuritySheet) {
             LocalSecurityInfoSheet()
-                .presentationDetents([.medium])
+                .presentationDetents([.medium, .large])
         }
     }
 
@@ -171,6 +179,17 @@ struct ContentView: View {
                     Label("Sharing from iPhone", systemImage: "arrow.up.circle")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
+                    if controller.sharedFiles.count >= 2 {
+                        Text("ZIP Ready")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                Capsule()
+                                    .fill(Color.accentColor.opacity(0.12))
+                            )
+                    }
                     if !controller.sharedFiles.isEmpty {
                         Button("Clear") {
                             controller.clearSharedFiles()
@@ -181,7 +200,7 @@ struct ContentView: View {
                 }
 
                 if controller.sharedFiles.isEmpty {
-                    Text("Pick photos, videos, or files above to make them downloadable from any connected browser.")
+                    Text("Pick photos, videos, or files above — or use \"Share to DropPort\" from any iOS app.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -378,14 +397,19 @@ private struct LocalSecurityInfoSheet: View {
                         detail: "Every portal session generates a fresh 256-bit QR token and 6-digit PIN. Rotating access immediately signs out existing browsers."
                     )
                     SecurityFeatureRow(
-                        icon: "internaldrive",
-                        title: "Streamed Direct to Disk",
-                        detail: "Large videos stream in small chunks directly to and from storage without buffering entire files in memory."
+                        icon: "doc.zipper",
+                        title: "Streaming Direct to Disk & ZIP",
+                        detail: "Large videos and multi-file ZIP archives stream in small chunks with TCP backpressure — keeping memory flat."
+                    )
+                    SecurityFeatureRow(
+                        icon: "square.and.arrow.up.on.square",
+                        title: "iOS Share Sheet & Live Activity",
+                        detail: "Share photos, PDFs, or links straight from any iOS app and monitor live transfer speeds from Dynamic Island or Lock Screen."
                     )
                     SecurityFeatureRow(
                         icon: "folder.fill",
-                        title: "Saved in Files App",
-                        detail: "Received items are stored safely in On My iPhone → DropPort → DropPort Received."
+                        title: "Saved in Files App & Local History",
+                        detail: "Received items live in On My iPhone → DropPort → DropPort Received, and transfer history is stored strictly on-device."
                     )
                 }
             }
@@ -428,5 +452,7 @@ private struct SecurityFeatureRow: View {
 }
 
 #Preview {
-    ContentView(controller: PortalController())
+    let controller = PortalController(historyStore: TransferHistoryStore(inMemory: true))
+    return ContentView(controller: controller)
+        .modelContainer(controller.historyStore.container)
 }

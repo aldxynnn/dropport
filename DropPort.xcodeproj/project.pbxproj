@@ -6,6 +6,17 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		64BF380430CAFA9C00348331 /* FilenameSanitizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64BF380130CAFA9C00348331 /* FilenameSanitizer.swift */; };
+		64BF380530CAFA9C00348331 /* ShareHandoffStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64BF380230CAFA9C00348331 /* ShareHandoffStore.swift */; };
+		64BF380630CAFA9C00348331 /* DropPortActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64BF380330CAFA9C00348331 /* DropPortActivityAttributes.swift */; };
+		64BF380730CAFA9C00348331 /* FilenameSanitizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64BF380130CAFA9C00348331 /* FilenameSanitizer.swift */; };
+		64BF380830CAFA9C00348331 /* ShareHandoffStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64BF380230CAFA9C00348331 /* ShareHandoffStore.swift */; };
+		64BF380930CAFA9C00348331 /* DropPortActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64BF380330CAFA9C00348331 /* DropPortActivityAttributes.swift */; };
+		64BF381C30CAFA9C00348331 /* DropPortShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 64BF381130CAFA9C00348331 /* DropPortShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		64BF382C30CAFA9C00348331 /* DropPortLiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 64BF382130CAFA9C00348331 /* DropPortLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		64BF378130CAFA9B00348331 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -21,21 +32,71 @@
 			remoteGlobalIDString = 64BF377030CAFA9700348331;
 			remoteInfo = DropPort;
 		};
+		64BF381A30CAFA9C00348331 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 64BF376930CAFA9700348331 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 64BF381030CAFA9C00348331;
+			remoteInfo = DropPortShareExtension;
+		};
+		64BF382A30CAFA9C00348331 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 64BF376930CAFA9700348331 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 64BF382030CAFA9C00348331;
+			remoteInfo = DropPortLiveActivity;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		64BF383030CAFA9C00348331 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				64BF381C30CAFA9C00348331 /* DropPortShareExtension.appex in Embed Foundation Extensions */,
+				64BF382C30CAFA9C00348331 /* DropPortLiveActivity.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		64BF377130CAFA9700348331 /* DropPort.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DropPort.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		64BF378030CAFA9B00348331 /* DropPortTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DropPortTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		64BF378A30CAFA9B00348331 /* DropPortUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DropPortUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		64BF380130CAFA9C00348331 /* FilenameSanitizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilenameSanitizer.swift; sourceTree = "<group>"; };
+		64BF380230CAFA9C00348331 /* ShareHandoffStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareHandoffStore.swift; sourceTree = "<group>"; };
+		64BF380330CAFA9C00348331 /* DropPortActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DropPortActivityAttributes.swift; sourceTree = "<group>"; };
+		64BF381130CAFA9C00348331 /* DropPortShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DropPortShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		64BF382130CAFA9C00348331 /* DropPortLiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DropPortLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
 		64BF37A130CAFA9B00348331 /* Exceptions for "DropPort" folder in "DropPort" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				DropPort.entitlements,
 				Info.plist,
 			);
 			target = 64BF377030CAFA9700348331 /* DropPort */;
+		};
+		64BF381330CAFA9C00348331 /* Exceptions for "DropPortShareExtension" folder in "DropPortShareExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				DropPortShareExtension.entitlements,
+				Info.plist,
+			);
+			target = 64BF381030CAFA9C00348331 /* DropPortShareExtension */;
+		};
+		64BF382330CAFA9C00348331 /* Exceptions for "DropPortLiveActivity" folder in "DropPortLiveActivity" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 64BF382030CAFA9C00348331 /* DropPortLiveActivity */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -56,6 +117,22 @@
 		64BF378D30CAFA9B00348331 /* DropPortUITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = DropPortUITests;
+			sourceTree = "<group>";
+		};
+		64BF381230CAFA9C00348331 /* DropPortShareExtension */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				64BF381330CAFA9C00348331 /* Exceptions for "DropPortShareExtension" folder in "DropPortShareExtension" target */,
+			);
+			path = DropPortShareExtension;
+			sourceTree = "<group>";
+		};
+		64BF382230CAFA9C00348331 /* DropPortLiveActivity */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				64BF382330CAFA9C00348331 /* Exceptions for "DropPortLiveActivity" folder in "DropPortLiveActivity" target */,
+			);
+			path = DropPortLiveActivity;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -82,6 +159,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		64BF381530CAFA9C00348331 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		64BF382530CAFA9C00348331 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -89,6 +180,9 @@
 			isa = PBXGroup;
 			children = (
 				64BF377330CAFA9700348331 /* DropPort */,
+				64BF380030CAFA9C00348331 /* Shared */,
+				64BF381230CAFA9C00348331 /* DropPortShareExtension */,
+				64BF382230CAFA9C00348331 /* DropPortLiveActivity */,
 				64BF378330CAFA9B00348331 /* DropPortTests */,
 				64BF378D30CAFA9B00348331 /* DropPortUITests */,
 				64BF377230CAFA9700348331 /* Products */,
@@ -99,10 +193,22 @@
 			isa = PBXGroup;
 			children = (
 				64BF377130CAFA9700348331 /* DropPort.app */,
+				64BF381130CAFA9C00348331 /* DropPortShareExtension.appex */,
+				64BF382130CAFA9C00348331 /* DropPortLiveActivity.appex */,
 				64BF378030CAFA9B00348331 /* DropPortTests.xctest */,
 				64BF378A30CAFA9B00348331 /* DropPortUITests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		64BF380030CAFA9C00348331 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				64BF380130CAFA9C00348331 /* FilenameSanitizer.swift */,
+				64BF380230CAFA9C00348331 /* ShareHandoffStore.swift */,
+				64BF380330CAFA9C00348331 /* DropPortActivityAttributes.swift */,
+			);
+			path = Shared;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -115,10 +221,13 @@
 				64BF376D30CAFA9700348331 /* Sources */,
 				64BF376E30CAFA9700348331 /* Frameworks */,
 				64BF376F30CAFA9700348331 /* Resources */,
+				64BF383030CAFA9C00348331 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				64BF381B30CAFA9C00348331 /* PBXTargetDependency */,
+				64BF382B30CAFA9C00348331 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				64BF377330CAFA9700348331 /* DropPort */,
@@ -176,6 +285,50 @@
 			productReference = 64BF378A30CAFA9B00348331 /* DropPortUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		64BF381030CAFA9C00348331 /* DropPortShareExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 64BF381730CAFA9C00348331 /* Build configuration list for PBXNativeTarget "DropPortShareExtension" */;
+			buildPhases = (
+				64BF381430CAFA9C00348331 /* Sources */,
+				64BF381530CAFA9C00348331 /* Frameworks */,
+				64BF381630CAFA9C00348331 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				64BF381230CAFA9C00348331 /* DropPortShareExtension */,
+			);
+			name = DropPortShareExtension;
+			packageProductDependencies = (
+			);
+			productName = DropPortShareExtension;
+			productReference = 64BF381130CAFA9C00348331 /* DropPortShareExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		64BF382030CAFA9C00348331 /* DropPortLiveActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 64BF382730CAFA9C00348331 /* Build configuration list for PBXNativeTarget "DropPortLiveActivity" */;
+			buildPhases = (
+				64BF382430CAFA9C00348331 /* Sources */,
+				64BF382530CAFA9C00348331 /* Frameworks */,
+				64BF382630CAFA9C00348331 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				64BF382230CAFA9C00348331 /* DropPortLiveActivity */,
+			);
+			name = DropPortLiveActivity;
+			packageProductDependencies = (
+			);
+			productName = DropPortLiveActivity;
+			productReference = 64BF382130CAFA9C00348331 /* DropPortLiveActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -197,6 +350,12 @@
 						CreatedOnToolsVersion = 26.6;
 						TestTargetID = 64BF377030CAFA9700348331;
 					};
+					64BF381030CAFA9C00348331 = {
+						CreatedOnToolsVersion = 26.6;
+					};
+					64BF382030CAFA9C00348331 = {
+						CreatedOnToolsVersion = 26.6;
+					};
 				};
 			};
 			buildConfigurationList = 64BF376C30CAFA9700348331 /* Build configuration list for PBXProject "DropPort" */;
@@ -214,6 +373,8 @@
 			projectRoot = "";
 			targets = (
 				64BF377030CAFA9700348331 /* DropPort */,
+				64BF381030CAFA9C00348331 /* DropPortShareExtension */,
+				64BF382030CAFA9C00348331 /* DropPortLiveActivity */,
 				64BF377F30CAFA9B00348331 /* DropPortTests */,
 				64BF378930CAFA9B00348331 /* DropPortUITests */,
 			);
@@ -242,6 +403,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		64BF381630CAFA9C00348331 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		64BF382630CAFA9C00348331 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -249,6 +424,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				64BF380430CAFA9C00348331 /* FilenameSanitizer.swift in Sources */,
+				64BF380530CAFA9C00348331 /* ShareHandoffStore.swift in Sources */,
+				64BF380630CAFA9C00348331 /* DropPortActivityAttributes.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -266,6 +444,23 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		64BF381430CAFA9C00348331 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				64BF380730CAFA9C00348331 /* FilenameSanitizer.swift in Sources */,
+				64BF380830CAFA9C00348331 /* ShareHandoffStore.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		64BF382430CAFA9C00348331 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				64BF380930CAFA9C00348331 /* DropPortActivityAttributes.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -278,6 +473,16 @@
 			isa = PBXTargetDependency;
 			target = 64BF377030CAFA9700348331 /* DropPort */;
 			targetProxy = 64BF378B30CAFA9B00348331 /* PBXContainerItemProxy */;
+		};
+		64BF381B30CAFA9C00348331 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 64BF381030CAFA9C00348331 /* DropPortShareExtension */;
+			targetProxy = 64BF381A30CAFA9C00348331 /* PBXContainerItemProxy */;
+		};
+		64BF382B30CAFA9C00348331 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 64BF382030CAFA9C00348331 /* DropPortLiveActivity */;
+			targetProxy = 64BF382A30CAFA9C00348331 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -406,8 +611,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = DropPort/DropPort.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = DropPort/Info.plist;
@@ -421,7 +627,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 2.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aldxynnn.DropPort;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -439,8 +645,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = DropPort/DropPort.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = DropPort/Info.plist;
@@ -454,7 +661,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 2.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aldxynnn.DropPort;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -472,10 +679,10 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 2.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aldxynnn.DropPortTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -493,10 +700,10 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 2.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aldxynnn.DropPortTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -513,9 +720,9 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 2.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aldxynnn.DropPortUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -532,9 +739,9 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 2.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aldxynnn.DropPortUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
@@ -544,6 +751,124 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = DropPort;
+			};
+			name = Release;
+		};
+		64BF381830CAFA9C00348331 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = DropPortShareExtension/DropPortShareExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = DropPortShareExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Share to DropPort";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aldxynnn.DropPort.ShareExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		64BF381930CAFA9C00348331 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = DropPortShareExtension/DropPortShareExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = DropPortShareExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Share to DropPort";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aldxynnn.DropPort.ShareExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		64BF382830CAFA9C00348331 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = DropPortLiveActivity/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = DropPortLiveActivity;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aldxynnn.DropPort.LiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		64BF382930CAFA9C00348331 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = DropPortLiveActivity/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = DropPortLiveActivity;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aldxynnn.DropPort.LiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -582,6 +907,24 @@
 			buildConfigurations = (
 				64BF379B30CAFA9B00348331 /* Debug */,
 				64BF379C30CAFA9B00348331 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		64BF381730CAFA9C00348331 /* Build configuration list for PBXNativeTarget "DropPortShareExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				64BF381830CAFA9C00348331 /* Debug */,
+				64BF381930CAFA9C00348331 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		64BF382730CAFA9C00348331 /* Build configuration list for PBXNativeTarget "DropPortLiveActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				64BF382830CAFA9C00348331 /* Debug */,
+				64BF382930CAFA9C00348331 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

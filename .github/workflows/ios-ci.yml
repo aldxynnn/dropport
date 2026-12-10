@@ -53,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, re, subprocess
+          import json, re, subprocess, sys
 
           raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"], text=True)
           data = json.loads(raw)
@@ -69,7 +69,6 @@ jobs:
                   name = dev.get("name", "")
                   if "iPhone" not in name:
                       continue
-                  # Prefer standard iPhone models (non-SE, non-Pro Max) from the newest iOS runtime
                   model_nums = tuple(int(x) for x in re.findall(r"\d+", name))
                   is_standard = ("Pro" not in name and "SE" not in name and "Plus" not in name and "mini" not in name)
                   score = (ver_nums, model_nums, is_standard, name)
@@ -83,7 +82,6 @@ jobs:
           print(f"udid={udid}")
           print(f"name={name}")
           print(f"runtime={runtime_id}")
-          import sys
           print(f"Selected Simulator: {name} ({udid}) on {runtime_id}", file=sys.stderr)
           PY
 
@@ -95,10 +93,11 @@ jobs:
             -project DropPort.xcodeproj \
             -scheme DropPort \
             -only-testing:DropPortTests \
+            -parallel-testing-enabled NO \
             -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}" \
             -resultBundlePath build/DropPortTests.xcresult
 
-      - name: Build Release iOS App (Unsigned)
+      - name: Build Release iOS App & Extensions (Unsigned)
         run: |
           set -euo pipefail
           xcodebuild build \
@@ -112,32 +111,52 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM=""
 
-      - name: Verify Bundle & Package Unsigned IPA
+      - name: Verify Bundle, Embedded Extensions & Package Unsigned IPA
         run: |
           set -euo pipefail
           APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/DropPort.app"
+          SHARE_EXT_PATH="$APP_PATH/PlugIns/DropPortShareExtension.appex"
+          LIVE_ACTIVITY_PATH="$APP_PATH/PlugIns/DropPortLiveActivity.appex"
+
           test -d "$APP_PATH"
           test -f "$APP_PATH/Info.plist"
           test -f "$APP_PATH/DropPortPortal.html" || test -f "$APP_PATH/WebPortal/DropPortPortal.html"
 
-          # Verify essential Info.plist keys were merged into the built app bundle
+          # Verify both extensions were built and embedded into PlugIns/
+          test -d "$SHARE_EXT_PATH"
+          test -f "$SHARE_EXT_PATH/Info.plist"
+          test -d "$LIVE_ACTIVITY_PATH"
+          test -f "$LIVE_ACTIVITY_PATH/Info.plist"
+
+          # Verify essential Info.plist keys in host app and embedded extensions
           plutil -p "$APP_PATH/Info.plist" | grep -q "NSLocalNetworkUsageDescription"
           plutil -p "$APP_PATH/Info.plist" | grep -q "NSPhotoLibraryAddUsageDescription"
           plutil -p "$APP_PATH/Info.plist" | grep -q "UIFileSharingEnabled"
+          plutil -p "$APP_PATH/Info.plist" | grep -q "NSSupportsLiveActivities"
+          plutil -p "$APP_PATH/Info.plist" | grep -q "dropport"
+          plutil -p "$APP_PATH/Info.plist" | grep -q '"2.0.0"'
 
-          rm -rf build/ipa build/DropPort-v1.0.0-unsigned.ipa
+          plutil -p "$SHARE_EXT_PATH/Info.plist" | grep -q "com.apple.share-services"
+          plutil -p "$SHARE_EXT_PATH/Info.plist" | grep -q "com.aldxynnn.DropPort.ShareExtension"
+
+          plutil -p "$LIVE_ACTIVITY_PATH/Info.plist" | grep -q "com.apple.widgetkit-extension"
+          plutil -p "$LIVE_ACTIVITY_PATH/Info.plist" | grep -q "com.aldxynnn.DropPort.LiveActivity"
+
+          rm -rf build/ipa build/DropPort-v2.0.0-unsigned.ipa
           mkdir -p build/ipa/Payload
           cp -R "$APP_PATH" build/ipa/Payload/DropPort.app
-          (cd build/ipa && zip -r -y "../DropPort-v1.0.0-unsigned.ipa" Payload >/dev/null)
+          (cd build/ipa && zip -r -y "../DropPort-v2.0.0-unsigned.ipa" Payload >/dev/null)
 
-          ls -lh build/DropPort-v1.0.0-unsigned.ipa
-          shasum -a 256 build/DropPort-v1.0.0-unsigned.ipa
+          echo "Embedded PlugIns verified inside IPA:"
+          unzip -l build/DropPort-v2.0.0-unsigned.ipa | grep "\.appex/Info\.plist"
+          ls -lh build/DropPort-v2.0.0-unsigned.ipa
+          shasum -a 256 build/DropPort-v2.0.0-unsigned.ipa
 
       - name: Upload Unsigned IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DropPort-v1.0.0-unsigned-ipa
-          path: build/DropPort-v1.0.0-unsigned.ipa
+          name: DropPort-v2.0.0-unsigned-ipa
+          path: build/DropPort-v2.0.0-unsigned.ipa
           retention-days: 30
           if-no-files-found: error
 

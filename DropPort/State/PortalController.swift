@@ -54,10 +54,20 @@ final class PortalController {
     private(set) var bannerNotice: BannerNotice?
     private(set) var qrImage: UIImage?
 
+    // Tactile feedback triggers (incremented on discrete events for SwiftUI `.sensoryFeedback`)
+    private(set) var hapticPortalLiveCount = 0
+    private(set) var hapticPeerConnectedCount = 0
+    private(set) var hapticTransferCompleteCount = 0
+    private(set) var hapticClipboardReceivedCount = 0
+
     // MARK: - Dependencies & Internals
+
+    let historyStore: TransferHistoryStore
 
     private let server = LocalHTTPServer()
     private let storage = PortalStorageManager()
+    private let shareHandoffStore: ShareHandoffStore
+    private let liveActivityManager = PortalLiveActivityManager()
     private let authenticator: SessionAuthenticator
     private let portalHTMLData: Data
     private var networkMonitor: LocalNetworkMonitor?
@@ -67,18 +77,25 @@ final class PortalController {
     private var backgroundShutdownTask: Task<Void, Never>?
     private var bannerDismissTask: Task<Void, Never>?
     private var completedTransferRemovalTasks: [UUID: Task<Void, Never>] = [:]
+    private var recordedHistoryTransferIDs: Set<UUID> = []
 
     private static let maxClipboardHistory = 50
     private static let idleBackgroundGraceSeconds: UInt64 = 20
 
-    init() {
+    init(
+        historyStore: TransferHistoryStore = TransferHistoryStore(),
+        shareHandoffStore: ShareHandoffStore = ShareHandoffStore()
+    ) {
         let initialCredentials = SessionCredentials.generate()
+        self.historyStore = historyStore
+        self.shareHandoffStore = shareHandoffStore
         self.credentials = initialCredentials
         self.authenticator = SessionAuthenticator(credentials: initialCredentials)
         self.networkSummary = LocalNetworkAddress.currentSummary()
         self.portalHTMLData = WebPortalBundle.loadPortalHTMLData()
 
         storage.cleanupOrphanedTemporaryFiles()
+        shareHandoffStore.pruneStaleFiles()
         self.receivedFiles = storage.loadExistingReceivedFiles()
 
         self.networkMonitor = LocalNetworkMonitor { [weak self] in
@@ -159,6 +176,7 @@ final class PortalController {
         lastPeerActivity = nil
         lastPeerAddress = nil
         activeTransfers.removeAll()
+        recordedHistoryTransferIDs.removeAll()
         UIApplication.shared.isIdleTimerDisabled = true
 
         let handlers = LocalHTTPServerHandlers(
@@ -184,6 +202,11 @@ final class PortalController {
                     )
                 }
             },
+            allSharedFiles: { [weak self] in
+                await MainActor.run {
+                    self?.sharedFiles ?? []
+                }
+            },
             lookupSharedFile: { [weak self] fileID in
                 await MainActor.run {
                     self?.sharedFiles.first { $0.id == fileID }
@@ -192,6 +215,11 @@ final class PortalController {
             recordDownloadCompleted: { [weak self] fileID in
                 await MainActor.run {
                     self?.incrementDownloadCount(for: fileID)
+                }
+            },
+            recordArchiveDownloadCompleted: { [weak self] fileIDs in
+                await MainActor.run {
+                    self?.incrementDownloadCounts(for: fileIDs)
                 }
             },
             prepareUploadDestination: { [storage] sanitizedFilename, expectedBytes in
@@ -223,8 +251,7 @@ final class PortalController {
             },
             onPeerActivity: { [weak self] address in
                 Task { @MainActor [weak self] in
-                    self?.lastPeerActivity = Date()
-                    self?.lastPeerAddress = address
+                    self?.handlePeerActivity(address: address)
                 }
             }
         )
@@ -232,13 +259,22 @@ final class PortalController {
         server.start(handlers: handlers) { [weak self] newState in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                let wasRunning = self.lifecycleState.isRunning
                 self.lifecycleState = newState
                 self.regenerateQRCode()
-                if case .failed(let message) = newState {
+
+                if case .running = newState {
+                    if !wasRunning {
+                        self.hapticPortalLiveCount &+= 1
+                    }
+                    self.syncLiveActivity(forceImmediate: true)
+                } else if case .failed(let message) = newState {
                     UIApplication.shared.isIdleTimerDisabled = false
+                    self.liveActivityManager.endAll()
                     self.showBanner(message, tone: .error)
                 } else if case .stopped = newState {
                     UIApplication.shared.isIdleTimerDisabled = false
+                    self.liveActivityManager.endAll()
                 }
             }
         }
@@ -253,6 +289,7 @@ final class PortalController {
         lastPeerAddress = nil
         activeTransfers.removeAll()
         UIApplication.shared.isIdleTimerDisabled = false
+        liveActivityManager.endAll()
 
         if let reason {
             showBanner(reason, tone: .info)
@@ -265,6 +302,7 @@ final class PortalController {
         lastPeerActivity = nil
         lastPeerAddress = nil
         regenerateQRCode()
+        syncLiveActivity(forceImmediate: true)
         showBanner("New QR token & PIN generated. Previous browsers signed out.", tone: .info)
     }
 
@@ -273,10 +311,13 @@ final class PortalController {
         if latest != networkSummary {
             networkSummary = latest
             regenerateQRCode()
+            if isRunning {
+                syncLiveActivity(forceImmediate: true)
+            }
         }
     }
 
-    // MARK: - Scene Lifecycle Safety
+    // MARK: - Scene Lifecycle & Share Extension Handoff
 
     func handleScenePhaseChange(_ phase: ScenePhase) {
         switch phase {
@@ -285,6 +326,10 @@ final class PortalController {
             refreshNetworkSummary()
             if isRunning {
                 UIApplication.shared.isIdleTimerDisabled = true
+                syncLiveActivity(forceImmediate: true)
+            }
+            Task { [weak self] in
+                await self?.importPendingShareHandoffs(autoStartPortalIfImported: false)
             }
         case .inactive:
             break
@@ -294,6 +339,90 @@ final class PortalController {
             beginBackgroundGraceWindow()
         @unknown default:
             break
+        }
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        guard url.scheme?.lowercased() == DropPortSharedConfig.urlScheme else { return }
+        let host = url.host?.lowercased() ?? ""
+        if host == "handoff" {
+            Task { [weak self] in
+                await self?.importPendingShareHandoffs(autoStartPortalIfImported: true)
+            }
+        } else {
+            Task { [weak self] in
+                await self?.importPendingShareHandoffs(autoStartPortalIfImported: false)
+            }
+        }
+    }
+
+    func importPendingShareHandoffs(autoStartPortalIfImported: Bool = false) async {
+        let handoffStore = shareHandoffStore
+        let pending = await Task.detached(priority: .userInitiated) {
+            handoffStore.drainQueuedItems()
+        }.value
+
+        guard !pending.isEmpty else { return }
+
+        isImportingMedia = true
+        defer { isImportingMedia = false }
+
+        let storageRef = storage
+        var importedFiles = 0
+        var importedTexts = 0
+
+        for item in pending {
+            switch item.kind {
+            case .file:
+                let staged: SharedFileItem? = await Task.detached(priority: .userInitiated) {
+                    guard let handoffURL = handoffStore.resolvedFileURL(for: item) else {
+                        return nil
+                    }
+                    defer {
+                        handoffStore.removeHandoffFile(for: item)
+                    }
+                    return try? storageRef.stageOutboundCopy(
+                        from: handoffURL,
+                        preferredFilename: item.displayName
+                    )
+                }.value
+
+                if let staged {
+                    sharedFiles.insert(staged, at: 0)
+                    importedFiles += 1
+                }
+
+            case .text:
+                if let text = item.textPayload?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !text.isEmpty {
+                    _ = appendClipboardEntry(text: text, origin: .iphone)
+                    importedTexts += 1
+                }
+            }
+        }
+
+        let totalImported = importedFiles + importedTexts
+        guard totalImported > 0 else { return }
+
+        bumpRevision()
+        syncLiveActivity(forceImmediate: true)
+
+        if importedFiles > 0 && importedTexts > 0 {
+            showBanner("Imported \(importedFiles) files and \(importedTexts) text drops from Share Sheet.", tone: .success)
+        } else if importedFiles > 0 {
+            let label = importedFiles == 1
+                ? "Imported 1 file from Share Sheet."
+                : "Imported \(importedFiles) files from Share Sheet."
+            showBanner(label, tone: .success)
+        } else {
+            let label = importedTexts == 1
+                ? "Imported text drop from Share Sheet."
+                : "Imported \(importedTexts) text drops from Share Sheet."
+            showBanner(label, tone: .success)
+        }
+
+        if autoStartPortalIfImported && !isRunning && lifecycleState != .starting {
+            startPortal()
         }
     }
 
@@ -355,6 +484,7 @@ final class PortalController {
 
         if addedCount > 0 {
             bumpRevision()
+            syncLiveActivity(forceImmediate: true)
             let label = addedCount == 1 ? "Added 1 item from Photos." : "Added \(addedCount) items from Photos."
             showBanner(label, tone: .success)
         } else if failedCount > 0 {
@@ -389,6 +519,7 @@ final class PortalController {
 
         if addedCount > 0 {
             bumpRevision()
+            syncLiveActivity(forceImmediate: true)
             let label = addedCount == 1 ? "Added 1 file to share." : "Added \(addedCount) files to share."
             showBanner(label, tone: .success)
         } else {
@@ -400,6 +531,7 @@ final class PortalController {
         sharedFiles.removeAll { $0.id == item.id }
         storage.removeStagedFile(item)
         bumpRevision()
+        syncLiveActivity(forceImmediate: true)
     }
 
     func clearSharedFiles() {
@@ -409,6 +541,7 @@ final class PortalController {
             storage.removeStagedFile(item)
         }
         bumpRevision()
+        syncLiveActivity(forceImmediate: true)
     }
 
     // MARK: - Inbound Files (Browser -> iPhone)
@@ -417,6 +550,7 @@ final class PortalController {
         receivedFiles.removeAll { $0.id == item.id }
         storage.deleteReceivedFile(item)
         bumpRevision()
+        syncLiveActivity(forceImmediate: true)
     }
 
     func saveReceivedFileToPhotos(_ item: ReceivedFileItem) async {
@@ -429,6 +563,13 @@ final class PortalController {
         } catch {
             showBanner(error.localizedDescription, tone: .error)
         }
+    }
+
+    // MARK: - Transfer History
+
+    func clearTransferHistory() {
+        historyStore.clearAll()
+        showBanner("Transfer history cleared.", tone: .info)
     }
 
     // MARK: - Clipboard Bridge
@@ -470,15 +611,43 @@ final class PortalController {
         revision &+= 1
     }
 
+    private func handlePeerActivity(address: String) {
+        let wasRecentlyActive = isPeerRecentlyActive
+        let addressChanged = (lastPeerAddress != address)
+        lastPeerActivity = Date()
+        lastPeerAddress = address
+
+        if !wasRecentlyActive {
+            hapticPeerConnectedCount &+= 1
+            syncLiveActivity(forceImmediate: true)
+        } else if addressChanged {
+            syncLiveActivity(forceImmediate: false)
+        }
+    }
+
     private func incrementDownloadCount(for fileID: UUID) {
         guard let idx = sharedFiles.firstIndex(where: { $0.id == fileID }) else { return }
         sharedFiles[idx].downloadCount += 1
         bumpRevision()
     }
 
+    private func incrementDownloadCounts(for fileIDs: [UUID]) {
+        guard !fileIDs.isEmpty else { return }
+        let idSet = Set(fileIDs)
+        var changed = false
+        for idx in sharedFiles.indices where idSet.contains(sharedFiles[idx].id) {
+            sharedFiles[idx].downloadCount += 1
+            changed = true
+        }
+        if changed {
+            bumpRevision()
+        }
+    }
+
     private func registerReceivedFile(_ item: ReceivedFileItem) {
         receivedFiles.insert(item, at: 0)
         bumpRevision()
+        syncLiveActivity(forceImmediate: true)
         showBanner("Received \"\(item.displayName)\" (\(item.formattedSize)).", tone: .success)
     }
 
@@ -490,6 +659,7 @@ final class PortalController {
         }
         bumpRevision()
         if origin == .browser {
+            hapticClipboardReceivedCount &+= 1
             showBanner("New text dropped from browser.", tone: .info)
         }
         return entry
@@ -503,6 +673,25 @@ final class PortalController {
         }
 
         if transfer.status != .active {
+            if !recordedHistoryTransferIDs.contains(transfer.id) {
+                recordedHistoryTransferIDs.insert(transfer.id)
+                let finalBytes = transfer.status == .completed
+                    ? max(transfer.completedBytes, transfer.totalBytes)
+                    : transfer.completedBytes
+                historyStore.record(
+                    id: transfer.id,
+                    filename: transfer.filename,
+                    direction: transfer.direction,
+                    fileSize: finalBytes,
+                    status: transfer.status
+                )
+                if transfer.status == .completed {
+                    hapticTransferCompleteCount &+= 1
+                }
+            }
+
+            syncLiveActivity(forceImmediate: true)
+
             completedTransferRemovalTasks[transfer.id]?.cancel()
             completedTransferRemovalTasks[transfer.id] = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
@@ -510,6 +699,9 @@ final class PortalController {
                 await MainActor.run {
                     self?.activeTransfers.removeAll { $0.id == transfer.id }
                     self?.completedTransferRemovalTasks.removeValue(forKey: transfer.id)
+                    if let self, self.isRunning {
+                        self.syncLiveActivity(forceImmediate: true)
+                    }
                     if let self,
                        UIApplication.shared.applicationState == .background,
                        self.isRunning,
@@ -518,7 +710,31 @@ final class PortalController {
                     }
                 }
             }
+        } else {
+            syncLiveActivity(forceImmediate: false)
         }
+    }
+
+    private func syncLiveActivity(forceImmediate: Bool) {
+        guard isRunning else {
+            liveActivityManager.endAll()
+            return
+        }
+
+        let primaryTransfer = activeTransfers.first(where: { $0.status == .active })
+            ?? activeTransfers.first(where: { $0.status == .completed })
+
+        liveActivityManager.startOrUpdate(
+            deviceName: deviceName,
+            localURL: baseURLString,
+            formattedPIN: credentials.formattedPIN,
+            peerConnected: isPeerRecentlyActive,
+            peerLabel: lastPeerAddress,
+            sharedFileCount: sharedFiles.count,
+            receivedFileCount: receivedFiles.count,
+            activeTransfer: primaryTransfer,
+            forceImmediate: forceImmediate
+        )
     }
 
     private func regenerateQRCode() {

@@ -1,5 +1,6 @@
 import Foundation
 import os
+import SwiftData
 import Testing
 @testable import DropPort
 
@@ -351,5 +352,401 @@ struct ResponseAndStorageTests {
         #expect(!FileManager.default.fileExists(atPath: prep2.tempURL.path))
         #expect(FilenameSanitizer.isContained(saved1.fileURL, inside: storage.receivedDirectory))
         #expect(FilenameSanitizer.isContained(saved2.fileURL, inside: storage.receivedDirectory))
+    }
+}
+
+// MARK: - Pure-Swift Streaming ZIP & CRC32 Tests
+
+@Suite("Streaming ZIP & CRC32 Archive Builder")
+struct StreamingZIPArchiveTests {
+
+    @Test("CRC32 matches IEEE 802.3 standard vector for one-shot and incremental streaming")
+    func crc32MatchesStandardVector() {
+        let checkVector = Data("123456789".utf8)
+        #expect(CRC32Hasher.checksum(checkVector) == 0xCBF4_3926)
+        #expect(CRC32Hasher.checksum(Data()) == 0x0000_0000)
+
+        var incremental = CRC32Hasher()
+        incremental.update(Data("123".utf8))
+        incremental.update(Data("4567".utf8))
+        incremental.update(Data("89".utf8))
+        #expect(incremental.checksum == 0xCBF4_3926)
+    }
+
+    @Test("Streams valid multi-file ZIP archive with accurate headers, CRC32, and byte-for-byte integrity")
+    func streamsValidMultiFileZIPArchive() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DropPortZIPTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fileAURL = root.appendingPathComponent("notes.txt")
+        let fileBURL = root.appendingPathComponent("empty.bin")
+        let fileCURL = root.appendingPathComponent("photo_tokyo.bin")
+
+        let dataA = Data("DropPort v2.0.0 streaming ZIP check — 123456789".utf8)
+        let dataB = Data()
+        let dataC = Data((0..<4096).map { UInt8(($0 * 37 + 11) & 0xFF) })
+
+        try dataA.write(to: fileAURL)
+        try dataB.write(to: fileBURL)
+        try dataC.write(to: fileCURL)
+
+        let sources = [
+            ZIPArchiveEntrySource(fileURL: fileAURL, displayName: "notes.txt"),
+            ZIPArchiveEntrySource(fileURL: fileBURL, displayName: "empty.bin"),
+            ZIPArchiveEntrySource(fileURL: fileCURL, displayName: "東京_photo.bin")
+        ]
+
+        let producer = try StreamingZIPProducer(sources: sources)
+        var archive = Data()
+        // Use an intentionally small odd chunk size (29 bytes) to stress-test header/file/trailer slicing.
+        while let chunk = try producer.nextChunk(maxBytes: 29) {
+            #expect(chunk.count <= 29)
+            archive.append(chunk)
+        }
+
+        #expect(Int64(archive.count) == producer.totalArchiveBytes)
+
+        // Verify End of Central Directory (last 22 bytes).
+        #expect(archive.count >= 22)
+        let eocdOffset = archive.count - 22
+        #expect(readUInt32LE(archive, at: eocdOffset) == StreamingZIPProducer.endOfCentralDirectorySignature)
+        #expect(readUInt16LE(archive, at: eocdOffset + 8) == 3)
+        #expect(readUInt16LE(archive, at: eocdOffset + 10) == 3)
+        let cdSize = Int(readUInt32LE(archive, at: eocdOffset + 12))
+        let cdOffset = Int(readUInt32LE(archive, at: eocdOffset + 16))
+        #expect(cdOffset + cdSize == eocdOffset)
+
+        // Walk Central Directory entries and verify each Local File Header, payload, Data Descriptor, and CRC32.
+        let expected: [(name: String, payload: Data)] = [
+            ("notes.txt", dataA),
+            ("empty.bin", dataB),
+            ("東京_photo.bin", dataC)
+        ]
+
+        var cursor = cdOffset
+        for (idx, exp) in expected.enumerated() {
+            #expect(readUInt32LE(archive, at: cursor) == StreamingZIPProducer.centralDirectorySignature)
+            #expect(readUInt16LE(archive, at: cursor + 8) == StreamingZIPProducer.generalPurposeFlag)
+            #expect(readUInt16LE(archive, at: cursor + 10) == StreamingZIPProducer.compressionMethodStore)
+
+            let cdCRC = readUInt32LE(archive, at: cursor + 16)
+            let cdCompSize = Int(readUInt32LE(archive, at: cursor + 20))
+            let cdUncompSize = Int(readUInt32LE(archive, at: cursor + 24))
+            let nameLen = Int(readUInt16LE(archive, at: cursor + 28))
+            let localOffset = Int(readUInt32LE(archive, at: cursor + 42))
+
+            let nameSlice = archive.subdata(in: (cursor + 46)..<(cursor + 46 + nameLen))
+            let decodedName = String(decoding: nameSlice, as: UTF8.self)
+            #expect(decodedName == exp.name)
+            #expect(cdCompSize == exp.payload.count)
+            #expect(cdUncompSize == exp.payload.count)
+            #expect(cdCRC == CRC32Hasher.checksum(exp.payload))
+
+            // Verify matching Local File Header + stored payload + Data Descriptor at localOffset.
+            #expect(readUInt32LE(archive, at: localOffset) == StreamingZIPProducer.localFileHeaderSignature)
+            #expect(readUInt16LE(archive, at: localOffset + 6) == StreamingZIPProducer.generalPurposeFlag)
+            #expect(readUInt16LE(archive, at: localOffset + 8) == StreamingZIPProducer.compressionMethodStore)
+            let localNameLen = Int(readUInt16LE(archive, at: localOffset + 26))
+            #expect(localNameLen == nameLen)
+
+            let payloadStart = localOffset + 30 + localNameLen
+            let payloadEnd = payloadStart + cdUncompSize
+            let extractedPayload = archive.subdata(in: payloadStart..<payloadEnd)
+            #expect(extractedPayload == exp.payload, "Payload mismatch for entry \(idx)")
+
+            #expect(readUInt32LE(archive, at: payloadEnd) == StreamingZIPProducer.dataDescriptorSignature)
+            #expect(readUInt32LE(archive, at: payloadEnd + 4) == cdCRC)
+            #expect(readUInt32LE(archive, at: payloadEnd + 8) == UInt32(exp.payload.count))
+            #expect(readUInt32LE(archive, at: payloadEnd + 12) == UInt32(exp.payload.count))
+
+            cursor += 46 + nameLen
+        }
+        #expect(cursor == eocdOffset)
+    }
+
+    @Test("Sanitizes Zip-Slip entry names and deduplicates case-insensitive collisions")
+    func sanitizesPathSafeEntryNamesAndDeduplicates() {
+        var used: Set<String> = []
+
+        let a = StreamingZIPProducer.uniquePathSafeEntryName(for: "../../etc/passwd", usedLowercasedNames: &used)
+        let b = StreamingZIPProducer.uniquePathSafeEntryName(for: "..\\Windows\\cmd.exe", usedLowercasedNames: &used)
+        let c = StreamingZIPProducer.uniquePathSafeEntryName(for: "IMG_0001.JPG", usedLowercasedNames: &used)
+        let d = StreamingZIPProducer.uniquePathSafeEntryName(for: "img_0001.jpg", usedLowercasedNames: &used)
+        let e = StreamingZIPProducer.uniquePathSafeEntryName(for: "IMG_0001.JPG", usedLowercasedNames: &used)
+        let f = StreamingZIPProducer.uniquePathSafeEntryName(for: ".secret\u{202E}txt.exe", usedLowercasedNames: &used)
+
+        #expect(a == "passwd")
+        #expect(b == "cmd.exe")
+        #expect(c == "IMG_0001.JPG")
+        #expect(d == "img_0001 (2).jpg")
+        #expect(e == "IMG_0001 (3).JPG")
+        #expect(!f.hasPrefix("."))
+        #expect(!f.unicodeScalars.contains(where: { $0.value == 0x202E }))
+
+        for name in [a, b, c, d, e, f] {
+            #expect(!name.contains("/"))
+            #expect(!name.contains("\\"))
+            #expect(!name.contains(".."))
+        }
+    }
+
+    @Test("Rejects creating an archive with zero files")
+    func rejectsEmptyArchive() {
+        #expect(throws: ZIPArchiveError.emptyArchive) {
+            _ = try StreamingZIPProducer(sources: [])
+        }
+    }
+
+    // MARK: - Little-Endian Binary Test Readers
+
+    private func readUInt16LE(_ data: Data, at offset: Int) -> UInt16 {
+        let b0 = UInt16(data[offset])
+        let b1 = UInt16(data[offset + 1]) << 8
+        return b0 | b1
+    }
+
+    private func readUInt32LE(_ data: Data, at offset: Int) -> UInt32 {
+        let b0 = UInt32(data[offset])
+        let b1 = UInt32(data[offset + 1]) << 8
+        let b2 = UInt32(data[offset + 2]) << 16
+        let b3 = UInt32(data[offset + 3]) << 24
+        return b0 | b1 | b2 | b3
+    }
+}
+
+// MARK: - Share Extension Handoff & Fallback Container Tests
+
+@Suite("Share Extension Handoff & Sanitization")
+struct ShareHandoffTests {
+
+    @Test("Resolves App Group container when provisioned and degrades gracefully to fallback when unavailable")
+    func containerResolutionAndGracefulFallback() {
+        let fakeGroupRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FakeGroup-\(UUID().uuidString)", isDirectory: true)
+        let fakeFallbackRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FakeFallback-\(UUID().uuidString)", isDirectory: true)
+
+        let groupResolution = ShareHandoffStore.resolveContainer(
+            appGroupIdentifier: DropPortSharedConfig.appGroupIdentifier,
+            appGroupURLProvider: { _ in fakeGroupRoot },
+            fallbackBaseURL: fakeFallbackRoot
+        )
+        #expect(groupResolution.mode == .appGroup)
+        #expect(groupResolution.rootURL.path.hasPrefix(fakeGroupRoot.path))
+
+        let fallbackResolution = ShareHandoffStore.resolveContainer(
+            appGroupIdentifier: DropPortSharedConfig.appGroupIdentifier,
+            appGroupURLProvider: { _ in nil },
+            fallbackBaseURL: fakeFallbackRoot
+        )
+        #expect(fallbackResolution.mode == .fallbackLocal)
+        #expect(fallbackResolution.rootURL.path.hasPrefix(fakeFallbackRoot.path))
+    }
+
+    @Test("Streams shared files and text through handoff container with sanitization and atomic drain")
+    func streamsFilesAndTextThroughHandoffQueue() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DropPortHandoffTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = ShareHandoffStore(
+            appGroupURLProvider: { _ in nil },
+            fallbackBaseURL: root
+        )
+        #expect(!store.isUsingAppGroup)
+
+        let sourceFile = root.appendingPathComponent("raw-video.mov")
+        let payload = Data(repeating: 0xAB, count: 16_384)
+        try payload.write(to: sourceFile)
+
+        let fileItem = try store.enqueueFile(
+            from: sourceFile,
+            preferredFilename: "../../vacation:clip<1>.mov"
+        )
+        #expect(fileItem.kind == .file)
+        #expect(fileItem.displayName == "vacation_clip_1_.mov")
+        #expect(fileItem.fileSize == Int64(payload.count))
+
+        let resolvedURL = try #require(store.resolvedFileURL(for: fileItem))
+        #expect(FilenameSanitizer.isContained(resolvedURL, inside: store.filesDirectory))
+        #expect(try Data(contentsOf: resolvedURL) == payload)
+
+        let textItem = try store.enqueueText("  https://github.com/aldxynnn/dropport  \n")
+        #expect(textItem.kind == .text)
+        #expect(textItem.textPayload == "https://github.com/aldxynnn/dropport")
+
+        let peeked = store.peekQueuedItems()
+        #expect(peeked.count == 2)
+
+        let drained = store.drainQueuedItems()
+        #expect(drained.count == 2)
+        #expect(store.drainQueuedItems().isEmpty)
+
+        store.removeHandoffFile(for: fileItem)
+        #expect(!FileManager.default.fileExists(atPath: resolvedURL.path))
+    }
+
+    @Test("Rejects empty handoff text and derives sanitized filenames with fallback extensions")
+    func validatesTextAndDerivesFallbackExtensions() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DropPortHandoffEdge-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = ShareHandoffStore(appGroupURLProvider: { _ in nil }, fallbackBaseURL: root)
+        #expect(throws: ShareHandoffError.emptyTextPayload) {
+            _ = try store.enqueueText("   \n\t  ")
+        }
+
+        let sourceNoExt = URL(fileURLWithPath: "/tmp/IMG_4021")
+        let derived = ShareHandoffStore.sanitizedHandoffFilename(
+            preferredName: nil,
+            sourceURL: sourceNoExt,
+            fallbackExtension: "jpg"
+        )
+        #expect(derived == "IMG_4021.jpg")
+
+        let keepsExistingExt = ShareHandoffStore.sanitizedHandoffFilename(
+            preferredName: "slides.pdf",
+            sourceURL: sourceNoExt,
+            fallbackExtension: "jpg"
+        )
+        #expect(keepsExistingExt == "slides.pdf")
+    }
+}
+
+// MARK: - Live Activity & Dynamic Island Formatting Tests
+
+@Suite("Live Activity & Dynamic Island State Formatting")
+struct LiveActivityFormattingTests {
+
+    @Test("Formats local host labels, transfer speeds, and progress percentages cleanly")
+    func formatsHostSpeedAndProgress() {
+        #expect(DropPortLiveActivityFormatter.compactHostLabel(from: "http://192.168.1.42:54321") == "192.168.1.42:54321")
+        #expect(DropPortLiveActivityFormatter.compactHostLabel(from: "https://10.0.0.5:8080") == "10.0.0.5:8080")
+        #expect(DropPortLiveActivityFormatter.compactHostLabel(from: nil) == "Local Wi-Fi")
+        #expect(DropPortLiveActivityFormatter.compactHostLabel(from: "   ") == "Local Wi-Fi")
+
+        #expect(DropPortLiveActivityFormatter.speedLabel(bytesPerSecond: 0) == "")
+        #expect(DropPortLiveActivityFormatter.speedLabel(bytesPerSecond: .nan) == "")
+        #expect(DropPortLiveActivityFormatter.speedLabel(bytesPerSecond: 512_000) == "512 KB/s")
+        #expect(DropPortLiveActivityFormatter.speedLabel(bytesPerSecond: 42_500_000) == "42.5 MB/s")
+        #expect(DropPortLiveActivityFormatter.speedLabel(bytesPerSecond: 145_000_000) == "145 MB/s")
+
+        #expect(DropPortLiveActivityFormatter.progressPercentage(for: -0.25) == 0)
+        #expect(DropPortLiveActivityFormatter.progressPercentage(for: .nan) == 0)
+        #expect(DropPortLiveActivityFormatter.progressPercentage(for: 0.736) == 74)
+        #expect(DropPortLiveActivityFormatter.progressPercentage(for: 1.5) == 100)
+    }
+
+    @Test("Truncates long filenames while preserving extensions for Dynamic Island widths")
+    func truncatesLongFilenamesPreservingExtension() {
+        let short = "clip.mov"
+        #expect(DropPortLiveActivityFormatter.truncatedFilename(short, maxLength: 24) == "clip.mov")
+
+        let long = "Vacation_4K_ProRes_Master_Export_Final_2026.mov"
+        let truncated = DropPortLiveActivityFormatter.truncatedFilename(long, maxLength: 22)
+        #expect(truncated.count <= 22)
+        #expect(truncated.hasSuffix("….mov"))
+    }
+
+    @Test("Maps portal and active transfer states into Live Activity ContentState accurately")
+    @MainActor
+    func mapsLiveActivityContentStates() {
+        let idleState = PortalLiveActivityManager.makeContentState(
+            localURL: "http://192.168.1.12:51000",
+            formattedPIN: "482 910",
+            peerConnected: false,
+            peerLabel: nil,
+            sharedFileCount: 2,
+            receivedFileCount: 1,
+            activeTransfer: nil
+        )
+        #expect(idleState.phase == .live)
+        #expect(idleState.localAddress == "192.168.1.12:51000")
+        #expect(DropPortLiveActivityFormatter.statusHeadline(for: idleState) == "Portal Live")
+        #expect(DropPortLiveActivityFormatter.compactTrailingLabel(for: idleState) == "LIVE")
+
+        let peerState = PortalLiveActivityManager.makeContentState(
+            localURL: "http://192.168.1.12:51000",
+            formattedPIN: "482 910",
+            peerConnected: true,
+            peerLabel: "192.168.1.44",
+            sharedFileCount: 2,
+            receivedFileCount: 1,
+            activeTransfer: nil
+        )
+        #expect(peerState.phase == .peerConnected)
+        #expect(DropPortLiveActivityFormatter.statusHeadline(for: peerState) == "Browser Active")
+        #expect(DropPortLiveActivityFormatter.compactTrailingLabel(for: peerState) == "Peer")
+
+        let activeUpload = ActiveTransfer(
+            filename: "4k_demo.mov",
+            direction: .fromBrowser,
+            totalBytes: 100_000_000,
+            completedBytes: 64_000_000,
+            bytesPerSecond: 38_400_000,
+            status: .active
+        )
+        let transferringState = PortalLiveActivityManager.makeContentState(
+            localURL: "http://192.168.1.12:51000",
+            formattedPIN: "482 910",
+            peerConnected: true,
+            peerLabel: "192.168.1.44",
+            sharedFileCount: 2,
+            receivedFileCount: 1,
+            activeTransfer: activeUpload
+        )
+        #expect(transferringState.phase == .transferring)
+        #expect(transferringState.activeTransferDirection == .receiving)
+        #expect(DropPortLiveActivityFormatter.statusHeadline(for: transferringState) == "Receiving")
+        #expect(DropPortLiveActivityFormatter.compactTrailingLabel(for: transferringState) == "64%")
+        #expect(DropPortLiveActivityFormatter.directionSymbol(for: transferringState) == "arrow.down.circle.fill")
+    }
+}
+
+// MARK: - Offline Transfer History (SwiftData) Tests
+
+@Suite("Offline Transfer History Persistence")
+struct TransferHistoryStoreTests {
+
+    @Test("Persists transfer records sorted newest-first and clears cleanly")
+    @MainActor
+    func persistsAndClearsTransferHistory() {
+        let store = TransferHistoryStore(inMemory: true)
+        #expect(store.isInMemory)
+        #expect(store.fetchAll().isEmpty)
+
+        let olderDate = Date(timeIntervalSince1970: 1_750_000_000)
+        let newerDate = Date(timeIntervalSince1970: 1_750_000_120)
+
+        store.record(
+            filename: "deck.pdf",
+            direction: .toBrowser,
+            fileSize: 4_200_000,
+            status: .completed,
+            timestamp: olderDate
+        )
+        store.record(
+            filename: "clip.mov",
+            direction: .fromBrowser,
+            fileSize: 82_000_000,
+            status: .cancelled,
+            timestamp: newerDate
+        )
+
+        let fetched = store.fetchAll()
+        #expect(fetched.count == 2)
+        #expect(fetched[0].filename == "clip.mov")
+        #expect(fetched[0].direction == .fromBrowser)
+        #expect(fetched[0].status == .cancelled)
+        #expect(fetched[1].filename == "deck.pdf")
+        #expect(fetched[1].direction == .toBrowser)
+        #expect(fetched[1].status == .completed)
+
+        store.clearAll()
+        #expect(store.fetchAll().isEmpty)
     }
 }
