@@ -956,12 +956,12 @@ struct LocalHTTPServerIntegrationTests {
 
         let outboundA = root.appendingPathComponent("alpha.txt")
         let outboundAData = Data("0123456789ABCDEF".utf8)
-        try outboundA.write(to: outboundAData)
+        try outboundAData.write(to: outboundA)
         let sharedA = try storage.stageOutboundCopy(from: outboundA, preferredFilename: "alpha.txt")
 
         let outboundB = root.appendingPathComponent("beta.txt")
         let outboundBData = Data("DropPort-ZIP-Payload".utf8)
-        try outboundB.write(to: outboundBData)
+        try outboundBData.write(to: outboundB)
         let sharedB = try storage.stageOutboundCopy(from: outboundB, preferredFilename: "beta.txt")
 
         let creds = SessionCredentials(
