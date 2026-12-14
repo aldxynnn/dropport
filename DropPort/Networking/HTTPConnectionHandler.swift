@@ -865,9 +865,9 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
         let updatedSent = sentBytes + Int64(chunk.count)
         let isFinalChunk = updatedSent >= totalToSend
 
-        var updatedEmit = lastProgressEmit
+        let nextProgressEmit: Date
         let now = Date()
-        if now.timeIntervalSince(updatedEmit) >= 0.1 || isFinalChunk {
+        if now.timeIntervalSince(lastProgressEmit) >= 0.1 || isFinalChunk {
             let elapsed = max(0.05, now.timeIntervalSince(startedAt))
             if var transfer = activeDownloadTransfer {
                 transfer.completedBytes = updatedSent
@@ -875,7 +875,9 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
                 activeDownloadTransfer = transfer
                 handlers.onTransferUpdate(transfer)
             }
-            updatedEmit = now
+            nextProgressEmit = now
+        } else {
+            nextProgressEmit = lastProgressEmit
         }
 
         connection.send(
@@ -897,7 +899,7 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
                         totalToSend: totalToSend,
                         sentBytes: updatedSent,
                         startedAt: startedAt,
-                        lastProgressEmit: updatedEmit
+                        lastProgressEmit: nextProgressEmit
                     )
                 }
             }
@@ -1054,7 +1056,8 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
         activeDownloadTransfer = transfer
         handlers.onTransferUpdate(transfer)
 
-        let countsAsCompleteDownload = (startOffset == 0 && bytesToSend == diskSize)
+        let totalBytesToSend = bytesToSend
+        let countsAsCompleteDownload = (startOffset == 0 && totalBytesToSend == diskSize)
 
         connection.send(
             content: headerData,
@@ -1069,7 +1072,7 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
                 }
                 self.streamNextDownloadChunk(
                     fileID: item.id,
-                    totalToSend: bytesToSend,
+                    totalToSend: totalBytesToSend,
                     sentBytes: 0,
                     startedAt: startedAt,
                     lastProgressEmit: startedAt,
@@ -1114,9 +1117,9 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
         let updatedSent = sentBytes + Int64(chunk.count)
         let isFinalChunk = updatedSent >= totalToSend
 
-        var updatedEmit = lastProgressEmit
+        let nextProgressEmit: Date
         let now = Date()
-        if now.timeIntervalSince(updatedEmit) >= 0.1 || isFinalChunk {
+        if now.timeIntervalSince(lastProgressEmit) >= 0.1 || isFinalChunk {
             let elapsed = max(0.05, now.timeIntervalSince(startedAt))
             if var transfer = activeDownloadTransfer {
                 transfer.completedBytes = updatedSent
@@ -1124,7 +1127,9 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
                 activeDownloadTransfer = transfer
                 handlers.onTransferUpdate(transfer)
             }
-            updatedEmit = now
+            nextProgressEmit = now
+        } else {
+            nextProgressEmit = lastProgressEmit
         }
 
         connection.send(
@@ -1150,7 +1155,7 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
                         totalToSend: totalToSend,
                         sentBytes: updatedSent,
                         startedAt: startedAt,
-                        lastProgressEmit: updatedEmit,
+                        lastProgressEmit: nextProgressEmit,
                         countsAsCompleteDownload: countsAsCompleteDownload
                     )
                 }

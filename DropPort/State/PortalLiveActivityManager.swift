@@ -12,7 +12,7 @@ final class PortalLiveActivityManager {
     private let logger = Logger(subsystem: "com.aldxynnn.DropPort", category: "LiveActivity")
 
     #if canImport(ActivityKit)
-    private var currentActivity: Activity<DropPortActivityAttributes>?
+    private var currentActivityID: String?
     private var lastUpdateDate: Date = .distantPast
     private var lastPhase: DropPortActivityAttributes.PortalPhase?
     private var lastPIN: String?
@@ -48,22 +48,24 @@ final class PortalLiveActivityManager {
             activeTransfer: activeTransfer
         )
 
-        if currentActivity == nil {
+        if currentActivityID == nil {
             // End any orphaned activities left over from a prior terminated launch.
-            for stale in Activity<DropPortActivityAttributes>.activities {
-                Task {
-                    await stale.end(nil, dismissalPolicy: .immediate)
+            let staleIDs = Activity<DropPortActivityAttributes>.activities.map(\.id)
+            if !staleIDs.isEmpty {
+                Task.detached(priority: .utility) {
+                    await Self.endActivities(matching: staleIDs)
                 }
             }
 
             let attributes = DropPortActivityAttributes(deviceName: deviceName)
             let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(600))
             do {
-                currentActivity = try Activity.request(
+                let activity = try Activity.request(
                     attributes: attributes,
                     content: content,
                     pushType: nil
                 )
+                currentActivityID = activity.id
                 lastUpdateDate = Date()
                 lastPhase = state.phase
                 lastPIN = state.formattedPIN
@@ -82,39 +84,60 @@ final class PortalLiveActivityManager {
             return
         }
 
-        guard let activity = currentActivity else { return }
+        guard let activityID = currentActivityID else { return }
         lastUpdateDate = now
         lastPhase = state.phase
         lastPIN = state.formattedPIN
         lastAddress = state.localAddress
 
         let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(600))
-        Task {
-            await activity.update(content)
+        Task.detached(priority: .utility) {
+            await Self.updateActivity(id: activityID, content: content)
         }
         #endif
     }
 
     func endAll() {
         #if canImport(ActivityKit)
-        let active = currentActivity
-        currentActivity = nil
+        let activeID = currentActivityID
+        currentActivityID = nil
         lastPhase = nil
         lastPIN = nil
         lastAddress = nil
         lastUpdateDate = .distantPast
 
-        let allActivities = Activity<DropPortActivityAttributes>.activities
-        Task {
-            if let active {
-                await active.end(nil, dismissalPolicy: .immediate)
-            }
-            for item in allActivities where item.id != active?.id {
-                await item.end(nil, dismissalPolicy: .immediate)
-            }
+        var allIDs = Activity<DropPortActivityAttributes>.activities.map(\.id)
+        if let activeID, !allIDs.contains(activeID) {
+            allIDs.append(activeID)
+        }
+        guard !allIDs.isEmpty else { return }
+
+        Task.detached(priority: .utility) {
+            await Self.endActivities(matching: allIDs)
         }
         #endif
     }
+
+    #if canImport(ActivityKit)
+    private nonisolated static func updateActivity(
+        id: String,
+        content: ActivityContent<DropPortActivityAttributes.ContentState>
+    ) async {
+        guard let activity = Activity<DropPortActivityAttributes>.activities.first(where: { $0.id == id }) else {
+            return
+        }
+        await activity.update(content)
+    }
+
+    private nonisolated static func endActivities(matching ids: [String]) async {
+        for id in ids {
+            guard let activity = Activity<DropPortActivityAttributes>.activities.first(where: { $0.id == id }) else {
+                continue
+            }
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+    #endif
 
     #if canImport(ActivityKit)
     static func makeContentState(

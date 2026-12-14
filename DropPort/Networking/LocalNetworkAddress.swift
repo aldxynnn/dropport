@@ -74,7 +74,8 @@ nonisolated enum LocalNetworkAddress {
                     NI_NUMERICHOST
                 )
                 if result == 0 {
-                    let ip = String(cString: hostBuffer)
+                    let ipBytes = hostBuffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+                    let ip = String(decoding: ipBytes, as: UTF8.self)
                     if let priority = interfacePriority(name: name, ip: ip) {
                         candidates.append(Candidate(interface: name, ip: ip, priority: priority))
                     }
