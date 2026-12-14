@@ -73,11 +73,15 @@ final class PortalController {
     private var networkMonitor: LocalNetworkMonitor?
 
     private var revision: UInt64 = 1
+    private var sessionGeneration: UInt64 = 0
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var backgroundShutdownTask: Task<Void, Never>?
     private var bannerDismissTask: Task<Void, Never>?
     private var completedTransferRemovalTasks: [UUID: Task<Void, Never>] = [:]
     private var recordedHistoryTransferIDs: Set<UUID> = []
+    private var activeHandoffImportTask: Task<Int, Never>?
+    private var pendingAutoStartAfterHandoff = false
+    private var hasUnstartedHandoffImports = false
 
     private static let maxClipboardHistory = 50
     private static let idleBackgroundGraceSeconds: UInt64 = 20
@@ -172,6 +176,9 @@ final class PortalController {
         }
 
         // Always start a fresh cryptographic session whenever the portal starts.
+        sessionGeneration &+= 1
+        let activeGeneration = sessionGeneration
+        hasUnstartedHandoffImports = false
         credentials = authenticator.rotateCredentials()
         lastPeerActivity = nil
         lastPeerAddress = nil
@@ -183,44 +190,30 @@ final class PortalController {
             authenticator: authenticator,
             portalHTMLData: portalHTMLData,
             stateSnapshot: { [weak self] in
-                await MainActor.run {
-                    guard let self else {
-                        return PortalStateSnapshot(
-                            revision: 0,
-                            deviceName: "iPhone",
-                            sharedFiles: [],
-                            receivedFiles: [],
-                            clipboard: []
-                        )
-                    }
+                guard let self else {
                     return PortalStateSnapshot(
-                        revision: self.revision,
-                        deviceName: self.deviceName,
-                        sharedFiles: self.sharedFiles,
-                        receivedFiles: self.receivedFiles,
-                        clipboard: self.clipboardEntries
+                        revision: 0,
+                        deviceName: "iPhone",
+                        sharedFiles: [],
+                        receivedFiles: [],
+                        clipboard: []
                     )
                 }
+                return await self.serverStateSnapshot()
             },
             allSharedFiles: { [weak self] in
-                await MainActor.run {
-                    self?.sharedFiles ?? []
-                }
+                guard let self else { return [] }
+                return await self.serverAllSharedFiles()
             },
             lookupSharedFile: { [weak self] fileID in
-                await MainActor.run {
-                    self?.sharedFiles.first { $0.id == fileID }
-                }
+                guard let self else { return nil }
+                return await self.serverLookupSharedFile(fileID)
             },
             recordDownloadCompleted: { [weak self] fileID in
-                await MainActor.run {
-                    self?.incrementDownloadCount(for: fileID)
-                }
+                await self?.incrementDownloadCount(for: fileID)
             },
             recordArchiveDownloadCompleted: { [weak self] fileIDs in
-                await MainActor.run {
-                    self?.incrementDownloadCounts(for: fileIDs)
-                }
+                await self?.incrementDownloadCounts(for: fileIDs)
             },
             prepareUploadDestination: { [storage] sanitizedFilename, expectedBytes in
                 try storage.prepareUpload(sanitizedFilename: sanitizedFilename, expectedBytes: expectedBytes)
@@ -231,34 +224,32 @@ final class PortalController {
                     sanitizedFilename: sanitizedFilename,
                     byteCount: byteCount
                 )
-                await MainActor.run {
-                    self?.registerReceivedFile(received)
-                }
+                await self?.registerReceivedFile(received)
                 return received
             },
             addClipboardText: { [weak self] text in
-                await MainActor.run {
-                    guard let self else {
-                        return ClipboardEntry(text: text, origin: .browser)
-                    }
-                    return self.appendClipboardEntry(text: text, origin: .browser)
+                guard let self else {
+                    return ClipboardEntry(text: text, origin: .browser)
                 }
+                return await self.appendClipboardEntry(text: text, origin: .browser)
             },
             onTransferUpdate: { [weak self] transfer in
                 Task { @MainActor [weak self] in
-                    self?.handleTransferUpdate(transfer)
+                    guard let self, self.sessionGeneration == activeGeneration else { return }
+                    self.handleTransferUpdate(transfer)
                 }
             },
             onPeerActivity: { [weak self] address in
                 Task { @MainActor [weak self] in
-                    self?.handlePeerActivity(address: address)
+                    guard let self, self.sessionGeneration == activeGeneration else { return }
+                    self.handlePeerActivity(address: address)
                 }
             }
         )
 
         server.start(handlers: handlers) { [weak self] newState in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.sessionGeneration == activeGeneration else { return }
                 let wasRunning = self.lifecycleState.isRunning
                 self.lifecycleState = newState
                 self.regenerateQRCode()
@@ -281,6 +272,8 @@ final class PortalController {
     }
 
     func stopPortal(reason: String? = nil) {
+        sessionGeneration &+= 1
+        hasUnstartedHandoffImports = false
         cancelBackgroundTasks()
         server.stop()
         lifecycleState = .stopped
@@ -357,71 +350,101 @@ final class PortalController {
     }
 
     func importPendingShareHandoffs(autoStartPortalIfImported: Bool = false) async {
-        let handoffStore = shareHandoffStore
-        let pending = await Task.detached(priority: .userInitiated) {
-            handoffStore.drainQueuedItems()
-        }.value
+        if autoStartPortalIfImported {
+            pendingAutoStartAfterHandoff = true
+        }
 
-        guard !pending.isEmpty else { return }
+        if let existingTask = activeHandoffImportTask {
+            _ = await existingTask.value
+            if autoStartPortalIfImported && hasUnstartedHandoffImports && !isRunning && lifecycleState != .starting {
+                pendingAutoStartAfterHandoff = false
+                hasUnstartedHandoffImports = false
+                startPortal()
+            }
+            return
+        }
 
-        isImportingMedia = true
-        defer { isImportingMedia = false }
+        let task = Task<Int, Never> { @MainActor [weak self] in
+            guard let self else { return 0 }
+            let handoffStore = self.shareHandoffStore
+            let pending = await Task.detached(priority: .userInitiated) {
+                handoffStore.drainQueuedItems()
+            }.value
 
-        let storageRef = storage
-        var importedFiles = 0
-        var importedTexts = 0
+            guard !pending.isEmpty else { return 0 }
 
-        for item in pending {
-            switch item.kind {
-            case .file:
-                let staged: SharedFileItem? = await Task.detached(priority: .userInitiated) {
-                    guard let handoffURL = handoffStore.resolvedFileURL(for: item) else {
-                        return nil
+            self.isImportingMedia = true
+            defer { self.isImportingMedia = false }
+
+            let storageRef = self.storage
+            var importedFiles = 0
+            var importedTexts = 0
+
+            for item in pending {
+                switch item.kind {
+                case .file:
+                    let staged: SharedFileItem? = await Task.detached(priority: .userInitiated) {
+                        guard let handoffURL = handoffStore.resolvedFileURL(for: item) else {
+                            return nil
+                        }
+                        defer {
+                            handoffStore.removeHandoffFile(for: item)
+                        }
+                        return try? storageRef.stageOutboundCopy(
+                            from: handoffURL,
+                            preferredFilename: item.displayName
+                        )
+                    }.value
+
+                    if let staged {
+                        self.sharedFiles.insert(staged, at: 0)
+                        importedFiles += 1
                     }
-                    defer {
-                        handoffStore.removeHandoffFile(for: item)
+
+                case .text:
+                    if let text = item.textPayload?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !text.isEmpty {
+                        _ = self.appendClipboardEntry(text: text, origin: .iphone)
+                        importedTexts += 1
                     }
-                    return try? storageRef.stageOutboundCopy(
-                        from: handoffURL,
-                        preferredFilename: item.displayName
-                    )
-                }.value
-
-                if let staged {
-                    sharedFiles.insert(staged, at: 0)
-                    importedFiles += 1
-                }
-
-            case .text:
-                if let text = item.textPayload?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !text.isEmpty {
-                    _ = appendClipboardEntry(text: text, origin: .iphone)
-                    importedTexts += 1
                 }
             }
+
+            let totalImported = importedFiles + importedTexts
+            guard totalImported > 0 else { return 0 }
+
+            if !self.isRunning {
+                self.hasUnstartedHandoffImports = true
+            }
+            self.bumpRevision()
+            self.syncLiveActivity(forceImmediate: true)
+
+            if importedFiles > 0 && importedTexts > 0 {
+                self.showBanner("Imported \(importedFiles) files and \(importedTexts) text drops from Share Sheet.", tone: .success)
+            } else if importedFiles > 0 {
+                let label = importedFiles == 1
+                    ? "Imported 1 file from Share Sheet."
+                    : "Imported \(importedFiles) files from Share Sheet."
+                self.showBanner(label, tone: .success)
+            } else {
+                let label = importedTexts == 1
+                    ? "Imported text drop from Share Sheet."
+                    : "Imported \(importedTexts) text drops from Share Sheet."
+                self.showBanner(label, tone: .success)
+            }
+            return totalImported
         }
 
-        let totalImported = importedFiles + importedTexts
-        guard totalImported > 0 else { return }
+        activeHandoffImportTask = task
+        let importedCount = await task.value
+        activeHandoffImportTask = nil
 
-        bumpRevision()
-        syncLiveActivity(forceImmediate: true)
+        let shouldAutoStart = (autoStartPortalIfImported || pendingAutoStartAfterHandoff)
+            && (importedCount > 0 || hasUnstartedHandoffImports)
+        pendingAutoStartAfterHandoff = false
 
-        if importedFiles > 0 && importedTexts > 0 {
-            showBanner("Imported \(importedFiles) files and \(importedTexts) text drops from Share Sheet.", tone: .success)
-        } else if importedFiles > 0 {
-            let label = importedFiles == 1
-                ? "Imported 1 file from Share Sheet."
-                : "Imported \(importedFiles) files from Share Sheet."
-            showBanner(label, tone: .success)
-        } else {
-            let label = importedTexts == 1
-                ? "Imported text drop from Share Sheet."
-                : "Imported \(importedTexts) text drops from Share Sheet."
-            showBanner(label, tone: .success)
-        }
-
-        if autoStartPortalIfImported && !isRunning && lifecycleState != .starting {
+        if shouldAutoStart && !isRunning && lifecycleState != .starting {
+            hasUnstartedHandoffImports = false
             startPortal()
         }
     }
@@ -606,6 +629,24 @@ final class PortalController {
     }
 
     // MARK: - Private State Updates
+
+    private func serverStateSnapshot() -> PortalStateSnapshot {
+        PortalStateSnapshot(
+            revision: revision,
+            deviceName: deviceName,
+            sharedFiles: sharedFiles,
+            receivedFiles: receivedFiles,
+            clipboard: clipboardEntries
+        )
+    }
+
+    private func serverAllSharedFiles() -> [SharedFileItem] {
+        sharedFiles
+    }
+
+    private func serverLookupSharedFile(_ fileID: UUID) -> SharedFileItem? {
+        sharedFiles.first { $0.id == fileID }
+    }
 
     private func bumpRevision() {
         revision &+= 1

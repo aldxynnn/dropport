@@ -149,6 +149,7 @@ nonisolated final class StreamingZIPProducer: @unchecked Sendable {
         for source in sources {
             guard fm.fileExists(atPath: source.fileURL.path),
                   let attrs = try? fm.attributesOfItem(atPath: source.fileURL.path),
+                  (attrs[.type] as? FileAttributeType) == .typeRegular,
                   let fileSize = (attrs[.size] as? NSNumber)?.int64Value,
                   fileSize >= 0 else {
                 throw ZIPArchiveError.fileUnreadable(source.displayName)

@@ -57,7 +57,11 @@ final class TransferHistoryStore {
     init(inMemory: Bool = false) {
         let schema = Schema([TransferHistoryRecord.self])
         if !inMemory {
-            let persistentConfig = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+            let persistentConfig = ModelConfiguration(
+                schema: schema,
+                isStoredInMemoryOnly: false,
+                groupContainer: .none
+            )
             if let persistentContainer = try? ModelContainer(for: schema, configurations: [persistentConfig]) {
                 self.container = persistentContainer
                 self.isInMemory = false
@@ -65,7 +69,11 @@ final class TransferHistoryStore {
             }
         }
 
-        let memoryConfig = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let memoryConfig = ModelConfiguration(
+            schema: schema,
+            isStoredInMemoryOnly: true,
+            groupContainer: .none
+        )
         do {
             self.container = try ModelContainer(for: schema, configurations: [memoryConfig])
             self.isInMemory = true

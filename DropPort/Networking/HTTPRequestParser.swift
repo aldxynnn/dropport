@@ -40,14 +40,17 @@ nonisolated enum HTTPRequestParser {
             throw HTTPParseError.malformedRequestLine
         }
 
-        let lines = trimmedBlock.components(separatedBy: "\r\n")
+        var lines = trimmedBlock.components(separatedBy: "\r\n")
+        if lines.count > 1, lines.last == "" {
+            lines.removeLast()
+        }
         guard let requestLine = lines.first, !requestLine.isEmpty else {
             throw HTTPParseError.malformedRequestLine
         }
         if requestLine.utf8.count > maxRequestLineBytes {
             throw HTTPParseError.uriTooLong
         }
-        if containsForbiddenControlScalar(requestLine) {
+        if containsForbiddenControlScalar(requestLine, allowTab: false) {
             throw HTTPParseError.malformedRequestLine
         }
 
@@ -80,8 +83,10 @@ nonisolated enum HTTPRequestParser {
         var parsedContentLength: Int64?
 
         for line in headerLines {
-            if line.isEmpty { continue }
-            if containsForbiddenControlScalar(line) {
+            if line.isEmpty {
+                throw HTTPParseError.malformedHeader
+            }
+            if containsForbiddenControlScalar(line, allowTab: true) {
                 throw HTTPParseError.malformedHeader
             }
             guard let colonIndex = line.firstIndex(of: ":") else {
@@ -151,12 +156,17 @@ nonisolated enum HTTPRequestParser {
 
         if startStr.isEmpty {
             // Suffix range: bytes=-500 (last 500 bytes)
-            guard let suffix = Int64(endStr), suffix > 0 else { return .unsatisfiable }
+            guard isASCIIDigits(endStr), let suffix = Int64(endStr) else {
+                return .ignored
+            }
+            guard suffix > 0 else { return .unsatisfiable }
             let start = max(0, totalLength - suffix)
             return .valid(ByteRange(start: start, end: totalLength - 1))
         }
 
-        guard let start = Int64(startStr), start >= 0 else { return .ignored }
+        guard isASCIIDigits(startStr), let start = Int64(startStr), start >= 0 else {
+            return .ignored
+        }
         if start >= totalLength {
             return .unsatisfiable
         }
@@ -165,8 +175,11 @@ nonisolated enum HTTPRequestParser {
             return .valid(ByteRange(start: start, end: totalLength - 1))
         }
 
-        guard let requestedEnd = Int64(endStr), requestedEnd >= start else {
-            return .unsatisfiable
+        guard isASCIIDigits(endStr), let requestedEnd = Int64(endStr) else {
+            return .ignored
+        }
+        guard requestedEnd >= start else {
+            return .ignored
         }
         let clampedEnd = min(requestedEnd, totalLength - 1)
         return .valid(ByteRange(start: start, end: clampedEnd))
@@ -174,9 +187,16 @@ nonisolated enum HTTPRequestParser {
 
     // MARK: - Private Helpers
 
-    private static func containsForbiddenControlScalar(_ string: String) -> Bool {
+    private static func isASCIIDigits(_ value: String) -> Bool {
+        !value.isEmpty && value.unicodeScalars.allSatisfy { $0.value >= 0x30 && $0.value <= 0x39 }
+    }
+
+    private static func containsForbiddenControlScalar(_ string: String, allowTab: Bool) -> Bool {
         string.unicodeScalars.contains { scalar in
-            scalar.value == 0x0D || scalar.value == 0x0A || scalar.value == 0x00
+            if allowTab && scalar.value == 0x09 {
+                return false
+            }
+            return scalar.value < 0x20 || scalar.value == 0x7F
         }
     }
 

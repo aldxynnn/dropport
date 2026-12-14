@@ -535,7 +535,7 @@ final class ShareViewController: UIViewController {
         // Fallback if UIApplication is not reachable on the responder chain.
         if let extensionContext {
             extensionContext.open(deepLink) { [weak self] _ in
-                Task { @MainActor in
+                Task { @MainActor [weak self] in
                     self?.completeExtension()
                 }
             }

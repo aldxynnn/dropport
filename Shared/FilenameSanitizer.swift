@@ -140,12 +140,12 @@ nonisolated enum FilenameSanitizer {
             }
         }
 
-        // Collapse whitespace at ends and strip leading dots to prevent hidden dotfiles (".env").
+        // Collapse whitespace at ends and strip leading/trailing dots and spaces
+        // to prevent hidden dotfiles (".env", ". .a") or invalid Windows trailing chars.
         var trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines)
-        while trimmed.hasPrefix(".") {
+        while trimmed.hasPrefix(".") || trimmed.hasPrefix(" ") {
             trimmed.removeFirst()
         }
-        // Strip trailing dots/spaces (invalid on Windows filesystems if synced later).
         while trimmed.hasSuffix(".") || trimmed.hasSuffix(" ") {
             trimmed.removeLast()
         }

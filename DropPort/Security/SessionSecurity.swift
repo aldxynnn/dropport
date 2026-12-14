@@ -52,12 +52,15 @@ nonisolated final class SessionAuthenticator: @unchecked Sendable {
     private struct RateLimitBucket: Sendable {
         var failedAttempts: Int = 0
         var lockedUntil: Date?
+        var lastAttemptAt: Date = .distantPast
     }
 
     private struct State: Sendable {
         var credentials: SessionCredentials
         var buckets: [String: RateLimitBucket] = [:]
     }
+
+    private static let maxTrackedBuckets = 256
 
     private let lock: OSAllocatedUnfairLock<State>
     private let maxFailedAttempts: Int
@@ -115,22 +118,26 @@ nonisolated final class SessionAuthenticator: @unchecked Sendable {
                 return .authorized(sessionCookie: state.credentials.sessionCookie)
             }
 
-            if let rawPIN = pin {
-                let normalizedPIN = rawPIN.filter(\.isNumber)
-                if !normalizedPIN.isEmpty,
+            if let rawPIN = pin,
+               rawPIN.unicodeScalars.allSatisfy({ ($0.value >= 0x30 && $0.value <= 0x39) || $0 == " " || $0 == "-" }) {
+                let normalizedPIN = String(rawPIN.unicodeScalars.filter { $0.value >= 0x30 && $0.value <= 0x39 })
+                if normalizedPIN.count == 6,
                    Self.constantTimeEquals(normalizedPIN, state.credentials.pin) {
                     state.buckets.removeValue(forKey: normalizedClient)
                     return .authorized(sessionCookie: state.credentials.sessionCookie)
                 }
             }
 
+            bucket.lastAttemptAt = now
             bucket.failedAttempts += 1
             if bucket.failedAttempts >= maxFailedAttempts {
                 bucket.lockedUntil = now.addingTimeInterval(lockoutDuration)
                 state.buckets[normalizedClient] = bucket
+                Self.pruneBucketsIfNeeded(&state.buckets, now: now, preserving: normalizedClient)
                 return .rateLimited(retryAfterSeconds: Int(ceil(lockoutDuration)))
             } else {
                 state.buckets[normalizedClient] = bucket
+                Self.pruneBucketsIfNeeded(&state.buckets, now: now, preserving: normalizedClient)
                 let remaining = max(0, maxFailedAttempts - bucket.failedAttempts)
                 return .unauthorized(remainingAttempts: remaining)
             }
@@ -182,5 +189,35 @@ nonisolated final class SessionAuthenticator: @unchecked Sendable {
             }
         }
         return nil
+    }
+
+    private static func pruneBucketsIfNeeded(
+        _ buckets: inout [String: RateLimitBucket],
+        now: Date,
+        preserving currentKey: String
+    ) {
+        guard buckets.count > maxTrackedBuckets else { return }
+
+        // First drop expired lockouts and stale unlocked buckets.
+        buckets = buckets.filter { key, bucket in
+            if key == currentKey { return true }
+            if let lockedUntil = bucket.lockedUntil {
+                return now < lockedUntil
+            }
+            return now.timeIntervalSince(bucket.lastAttemptAt) < 300
+        }
+
+        // Hard cap: evict oldest entries if still above limit.
+        if buckets.count > maxTrackedBuckets {
+            let overflow = buckets.count - maxTrackedBuckets
+            let oldestKeys = buckets
+                .filter { $0.key != currentKey }
+                .sorted { $0.value.lastAttemptAt < $1.value.lastAttemptAt }
+                .prefix(overflow)
+                .map(\.key)
+            for key in oldestKeys {
+                buckets.removeValue(forKey: key)
+            }
+        }
     }
 }

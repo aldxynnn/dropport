@@ -55,6 +55,7 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
     private var activeUploadHandle: FileHandle?
     private var activeUploadTempURL: URL?
     private var activeUploadTransfer: ActiveTransfer?
+    private var isFinalizingUpload = false
     private var activeDownloadHandle: FileHandle?
     private var activeArchiveProducer: StreamingZIPProducer?
     private var activeDownloadTransfer: ActiveTransfer?
@@ -647,15 +648,20 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
             try? handle.close()
             activeUploadHandle = nil
         }
+        // Transfer ownership of `tempURL` to the finalization task so peer socket close
+        // cannot delete or cancel a completed upload mid-move.
+        isFinalizingUpload = true
+        activeUploadTempURL = nil
+        let transferSnapshot = activeUploadTransfer
 
         Task { [weak self] in
             guard let self else { return }
             do {
                 let receivedItem = try await self.handlers.finalizeUpload(tempURL, sanitizedFilename, bytesWritten)
                 self.queue.async { [weak self] in
-                    guard let self, !self.isClosed else { return }
-                    self.activeUploadTempURL = nil
-                    if var transfer = self.activeUploadTransfer {
+                    guard let self else { return }
+                    self.isFinalizingUpload = false
+                    if var transfer = self.activeUploadTransfer ?? transferSnapshot {
                         let elapsed = max(0.05, Date().timeIntervalSince(transfer.startedAt))
                         transfer.completedBytes = bytesWritten
                         transfer.bytesPerSecond = Double(bytesWritten) / elapsed
@@ -663,6 +669,7 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
                         self.activeUploadTransfer = nil
                         self.handlers.onTransferUpdate(transfer)
                     }
+                    guard !self.isClosed else { return }
                     let dto = UploadSuccessDTO(
                         id: receivedItem.id.uuidString,
                         name: receivedItem.displayName,
@@ -672,8 +679,18 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
                     self.sendAndClose(response)
                 }
             } catch {
+                try? FileManager.default.removeItem(at: tempURL)
                 self.queue.async { [weak self] in
-                    guard let self, !self.isClosed else { return }
+                    guard let self else { return }
+                    self.isFinalizingUpload = false
+                    guard !self.isClosed else {
+                        if var transfer = self.activeUploadTransfer ?? transferSnapshot {
+                            transfer.status = .failed
+                            self.activeUploadTransfer = nil
+                            self.handlers.onTransferUpdate(transfer)
+                        }
+                        return
+                    }
                     self.failActiveUpload(
                         status: .internalServerError,
                         message: "Could not save uploaded file."
@@ -989,6 +1006,21 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
         )
 
         if headOnly || bytesToSend == 0 {
+            if !headOnly && diskSize == 0 {
+                let completedTransfer = ActiveTransfer(
+                    filename: item.displayName,
+                    direction: .toBrowser,
+                    totalBytes: 0,
+                    completedBytes: 0,
+                    bytesPerSecond: 0,
+                    startedAt: Date(),
+                    status: .completed
+                )
+                handlers.onTransferUpdate(completedTransfer)
+                Task { [handlers] in
+                    await handlers.recordDownloadCompleted(item.id)
+                }
+            }
             sendAndClose(headerData)
             return
         }
@@ -1065,7 +1097,9 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
         let toRead = Int(min(Int64(Self.downloadChunkSize), remaining))
         let chunk: Data
         do {
-            chunk = (try handle.read(upToCount: toRead)) ?? Data()
+            chunk = try autoreleasepool {
+                (try handle.read(upToCount: toRead)) ?? Data()
+            }
         } catch {
             cleanupActiveDownload(markStatus: .failed)
             finish(cancelledByPeer: false)
@@ -1264,7 +1298,9 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
         isClosed = true
         cancelHeaderTimeout()
         if cancelledByPeer {
-            cleanupActiveUpload(markStatus: .cancelled)
+            if !isFinalizingUpload {
+                cleanupActiveUpload(markStatus: .cancelled)
+            }
             cleanupActiveDownload(markStatus: .cancelled)
         } else {
             if let handle = activeUploadHandle {

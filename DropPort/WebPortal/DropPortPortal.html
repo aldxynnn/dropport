@@ -1368,7 +1368,10 @@
 
       const dlBtn = document.createElement("a");
       dlBtn.className = "btn-ghost";
-      dlBtn.href = file.downloadPath;
+      const safeDownloadPath = (typeof file.downloadPath === "string" && file.downloadPath.startsWith("/api/files/"))
+        ? file.downloadPath
+        : "#";
+      dlBtn.href = safeDownloadPath;
       dlBtn.setAttribute("download", file.name);
       dlBtn.appendChild(makeSvgIcon("download"));
       const label = document.createElement("span");
@@ -1526,6 +1529,7 @@
   }
 
   function pumpUploadQueue() {
+    if (!state.authenticated) return;
     while (state.activeUploadCount < state.maxConcurrentUploads) {
       const next = state.uploads.slice().reverse().find((item) => item.status === "queued");
       if (!next) break;
@@ -1545,7 +1549,13 @@
     xhr.open("PUT", "/api/upload", true);
     xhr.withCredentials = true;
     xhr.setRequestHeader("Content-Type", job.file.type || "application/octet-stream");
-    xhr.setRequestHeader("X-DropPort-Filename", encodeURIComponent(job.file.name));
+    let encodedFilename = "upload.bin";
+    try {
+      encodedFilename = encodeURIComponent(job.file.name || "upload.bin");
+    } catch (_) {
+      encodedFilename = encodeURIComponent((job.file.name || "upload.bin").replace(/[\uD800-\uDFFF]/g, "_"));
+    }
+    xhr.setRequestHeader("X-DropPort-Filename", encodedFilename);
 
     xhr.upload.onprogress = (ev) => {
       if (ev.lengthComputable) {

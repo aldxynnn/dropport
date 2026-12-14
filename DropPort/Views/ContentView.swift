@@ -130,7 +130,8 @@ struct ContentView: View {
     // MARK: - Quick Actions
 
     private var quickActionStrip: some View {
-        HStack(spacing: 10) {
+        let isImportingMedia = controller.isImportingMedia
+        return HStack(spacing: 10) {
             PhotosPicker(
                 selection: $selectedPhotoItems,
                 maxSelectionCount: 25,
@@ -139,7 +140,7 @@ struct ContentView: View {
                 QuickActionTile(
                     title: "Photos",
                     systemImage: "photo.on.rectangle.angled",
-                    isBusy: controller.isImportingMedia
+                    isBusy: isImportingMedia
                 )
             }
             .buttonStyle(.plain)
