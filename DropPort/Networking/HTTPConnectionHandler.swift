@@ -820,7 +820,7 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
         connection.send(
             content: headerData,
             contentContext: .defaultMessage,
-            isComplete: false,
+            isComplete: true,
             completion: .contentProcessed { [weak self] error in
                 guard let self, !self.isClosed else { return }
                 if error != nil {
@@ -883,7 +883,7 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
         connection.send(
             content: chunk,
             contentContext: isFinalChunk ? .finalMessage : .defaultMessage,
-            isComplete: isFinalChunk,
+            isComplete: true,
             completion: .contentProcessed { [weak self] error in
                 guard let self, !self.isClosed else { return }
                 if error != nil {
@@ -1062,7 +1062,7 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
         connection.send(
             content: headerData,
             contentContext: .defaultMessage,
-            isComplete: false,
+            isComplete: true,
             completion: .contentProcessed { [weak self] error in
                 guard let self, !self.isClosed else { return }
                 if error != nil {
@@ -1135,7 +1135,7 @@ nonisolated final class HTTPConnectionHandler: @unchecked Sendable {
         connection.send(
             content: chunk,
             contentContext: isFinalChunk ? .finalMessage : .defaultMessage,
-            isComplete: isFinalChunk,
+            isComplete: true,
             completion: .contentProcessed { [weak self] error in
                 guard let self, !self.isClosed else { return }
                 if error != nil {
