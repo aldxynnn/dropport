@@ -125,6 +125,58 @@ struct HTTPRequestParserTests {
             HTTPRequestParser.parseRangeHeader("bytes=0-10, 20-30", totalLength: 1000)
             == .ignored
         )
+        #expect(
+            HTTPRequestParser.parseRangeHeader("BYTES=0-4", totalLength: 100)
+            == .valid(ByteRange(start: 0, end: 4))
+        )
+        #expect(HTTPRequestParser.parseRangeHeader("bytes=-5000", totalLength: 100) == .valid(ByteRange(start: 0, end: 99)))
+        #expect(HTTPRequestParser.parseRangeHeader("bytes=-0", totalLength: 100) == .unsatisfiable)
+        #expect(HTTPRequestParser.parseRangeHeader("bytes=0-", totalLength: 0) == .unsatisfiable)
+        #expect(HTTPRequestParser.parseRangeHeader("bytes=+0-10", totalLength: 100) == .ignored)
+        #expect(HTTPRequestParser.parseRangeHeader("bytes=10-abc", totalLength: 100) == .ignored)
+        #expect(HTTPRequestParser.parseRangeHeader("bytes=-abc", totalLength: 100) == .ignored)
+        #expect(HTTPRequestParser.parseRangeHeader("bytes=50-10", totalLength: 100) == .ignored)
+    }
+
+    @Test("Rejects blank mid-header lines, control chars, excess headers, oversized lines, and HTTP/2")
+    func rejectsAdditionalProtocolViolations() throws {
+        let midBlankLine = Data("GET / HTTP/1.1\r\nHost: local\r\n\r\nX-Smuggled: 1\r\n".utf8)
+        #expect(throws: HTTPParseError.malformedHeader) {
+            _ = try HTTPRequestParser.parseHeaderBlock(midBlankLine)
+        }
+
+        let controlInHeader = Data("GET / HTTP/1.1\r\nX-Test: bad\u{000B}value\r\n\r\n".utf8)
+        #expect(throws: HTTPParseError.malformedHeader) {
+            _ = try HTTPRequestParser.parseHeaderBlock(controlInHeader)
+        }
+
+        let delInTarget = Data("GET /\u{007F} HTTP/1.1\r\nHost: local\r\n\r\n".utf8)
+        #expect(throws: HTTPParseError.malformedRequestLine) {
+            _ = try HTTPRequestParser.parseHeaderBlock(delInTarget)
+        }
+
+        let http2 = Data("GET / HTTP/2.0\r\nHost: local\r\n\r\n".utf8)
+        #expect(throws: HTTPParseError.unsupportedVersion("HTTP/2.0")) {
+            _ = try HTTPRequestParser.parseHeaderBlock(http2)
+        }
+
+        let tooLongURI = Data("GET /\(String(repeating: "a", count: HTTPRequestParser.maxRequestLineBytes)) HTTP/1.1\r\n\r\n".utf8)
+        #expect(throws: HTTPParseError.uriTooLong) {
+            _ = try HTTPRequestParser.parseHeaderBlock(tooLongURI)
+        }
+
+        let manyHeaders = (0..<(HTTPRequestParser.maxHeaderCount + 1))
+            .map { "X-H-\($0): v" }
+            .joined(separator: "\r\n")
+        let tooManyHeadersReq = Data("GET / HTTP/1.1\r\n\(manyHeaders)\r\n\r\n".utf8)
+        #expect(throws: HTTPParseError.tooManyHeaders) {
+            _ = try HTTPRequestParser.parseHeaderBlock(tooManyHeadersReq)
+        }
+
+        let queryPlus = Data("GET /api/upload?filename=my+photo%2B1.jpg HTTP/1.0\r\n\r\n".utf8)
+        let parsed = try HTTPRequestParser.parseHeaderBlock(queryPlus)
+        #expect(parsed.httpVersion == "HTTP/1.0")
+        #expect(parsed.queryItems["filename"] == "my photo+1.jpg")
     }
 }
 
@@ -217,6 +269,26 @@ struct SessionSecurityTests {
         #expect(!auth.isAuthorized(cookieHeader: nil, authorizationHeader: "Bearer \(oldCreds.token)"))
         #expect(auth.isAuthorized(cookieHeader: "dropport_session=\(newCreds.sessionCookie)", authorizationHeader: nil))
     }
+
+    @Test("Rejects alphanumeric PIN bypasses and bounds rate-limit bucket memory")
+    func rejectsMalformedPINsAndBoundsBuckets() {
+        let fixed = SessionCredentials(
+            token: "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcde",
+            pin: "048291",
+            sessionCookie: "ZyXwVuTsRqPoNmLkJiHgFeDcBa9876543210_-zyxwv",
+            createdAt: Date()
+        )
+        let auth = SessionAuthenticator(credentials: fixed, maxFailedAttempts: 2, lockoutDuration: 60)
+
+        #expect(auth.authenticate(token: nil, pin: "048291abc", clientKey: "10.0.0.1") == .unauthorized(remainingAttempts: 1))
+        #expect(auth.authenticate(token: nil, pin: "048-291", clientKey: "10.0.0.2") == .authorized(sessionCookie: fixed.sessionCookie))
+
+        for i in 0..<320 {
+            _ = auth.authenticate(token: nil, pin: "000000", clientKey: "192.168.1.\(i)")
+        }
+        // Latest client remains properly rate-limited after bucket pruning.
+        #expect(auth.authenticate(token: nil, pin: "000000", clientKey: "192.168.1.319") == .rateLimited(retryAfterSeconds: 60))
+    }
 }
 
 // MARK: - Filename Sanitization & Path Traversal Tests
@@ -259,6 +331,16 @@ struct FilenameSanitizerTests {
         let cleaned = try FilenameSanitizer.validateAndSanitize(bidiSpoof)
         #expect(cleaned == "invoicegpj.exe")
         #expect(!cleaned.unicodeScalars.contains(where: { $0.value == 0x202E }))
+
+        // Leading space-dot obfuscation & bare Windows reserved names
+        #expect(try FilenameSanitizer.validateAndSanitize(". .a") == "a")
+        #expect(try FilenameSanitizer.validateAndSanitize("PRN") == "file_PRN")
+        #expect(try FilenameSanitizer.validateAndSanitize("com3.log") == "file_com3.log")
+        #expect(throws: FilenameValidationError.invalidCharacters) {
+            _ = try FilenameSanitizer.validateAndSanitize(". . .")
+        }
+        #expect(FilenameSanitizer.sanitize("../../") == "file")
+        #expect(FilenameSanitizer.sanitize(". . .", fallbackBase: "fallback") == "fallback")
     }
 
     @Test("Truncates overly long UTF-8 filenames while preserving extension")
@@ -496,6 +578,32 @@ struct StreamingZIPArchiveTests {
     func rejectsEmptyArchive() {
         #expect(throws: ZIPArchiveError.emptyArchive) {
             _ = try StreamingZIPProducer(sources: [])
+        }
+    }
+
+    @Test("Rejects directories and detects mid-stream file truncation cleanly")
+    func rejectsDirectoryAndDetectsTruncation() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DropPortZIPEdge-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        #expect(throws: ZIPArchiveError.self) {
+            _ = try StreamingZIPProducer(sources: [
+                ZIPArchiveEntrySource(fileURL: root, displayName: "folder")
+            ])
+        }
+
+        let targetURL = root.appendingPathComponent("shrinking.bin")
+        try Data(repeating: 0x41, count: 1024).write(to: targetURL)
+        let producer = try StreamingZIPProducer(sources: [
+            ZIPArchiveEntrySource(fileURL: targetURL, displayName: "shrinking.bin")
+        ])
+
+        // Truncate the file after planning to simulate mid-stream shrinkage.
+        try Data(repeating: 0x41, count: 10).write(to: targetURL)
+        #expect(throws: ZIPArchiveError.unexpectedFileSizeChange) {
+            while let _ = try producer.nextChunk(maxBytes: 64) {}
         }
     }
 
@@ -748,5 +856,284 @@ struct TransferHistoryStoreTests {
 
         store.clearAll()
         #expect(store.fetchAll().isEmpty)
+    }
+
+    @Test("Prunes oldest transfer history records when exceeding maxStoredRecords")
+    @MainActor
+    func prunesOverflowRecordsKeepingNewest() {
+        let store = TransferHistoryStore(inMemory: true)
+        let baseTime = Date(timeIntervalSince1970: 1_760_000_000)
+
+        for idx in 0..<(TransferHistoryStore.maxStoredRecords + 10) {
+            store.record(
+                filename: "file-\(idx).bin",
+                direction: .toBrowser,
+                fileSize: Int64(idx + 1),
+                status: .completed,
+                timestamp: baseTime.addingTimeInterval(TimeInterval(idx))
+            )
+        }
+
+        let fetched = store.fetchAll()
+        #expect(fetched.count == TransferHistoryStore.maxStoredRecords)
+        #expect(fetched.first?.filename == "file-209.bin")
+        #expect(fetched.last?.filename == "file-10.bin")
+    }
+}
+
+// MARK: - Local HTTP Server Loopback Integration Tests
+
+private actor LoopbackPortalFixture {
+    var sharedFiles: [SharedFileItem]
+    var receivedFiles: [ReceivedFileItem] = []
+    var clipboard: [ClipboardEntry] = []
+    var downloadCounts: [UUID: Int] = [:]
+    var revision: UInt64 = 1
+
+    init(sharedFiles: [SharedFileItem]) {
+        self.sharedFiles = sharedFiles
+    }
+
+    func snapshot() -> PortalStateSnapshot {
+        PortalStateSnapshot(
+            revision: revision,
+            deviceName: "Test iPhone",
+            sharedFiles: sharedFiles,
+            receivedFiles: receivedFiles,
+            clipboard: clipboard
+        )
+    }
+
+    func allShared() -> [SharedFileItem] {
+        sharedFiles
+    }
+
+    func lookupShared(_ id: UUID) -> SharedFileItem? {
+        sharedFiles.first { $0.id == id }
+    }
+
+    func recordDownload(_ id: UUID) {
+        downloadCounts[id, default: 0] += 1
+        revision &+= 1
+    }
+
+    func recordArchiveDownloads(_ ids: [UUID]) {
+        for id in ids {
+            downloadCounts[id, default: 0] += 1
+        }
+        revision &+= 1
+    }
+
+    func registerReceived(_ item: ReceivedFileItem) {
+        receivedFiles.insert(item, at: 0)
+        revision &+= 1
+    }
+
+    func addClipboard(_ text: String) -> ClipboardEntry {
+        let entry = ClipboardEntry(text: text, origin: .browser)
+        clipboard.insert(entry, at: 0)
+        revision &+= 1
+        return entry
+    }
+}
+
+@Suite("Local HTTP Server Loopback Integration")
+struct LocalHTTPServerIntegrationTests {
+
+    @Test("Serves portal CSP, enforces PIN/token auth & rate limit, streams upload/download/range/ZIP, and clears session")
+    func endToEndLoopbackHTTPFlow() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DropPortLoopbackTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let storage = PortalStorageManager(
+            receivedDirectory: root.appendingPathComponent("Received", isDirectory: true),
+            stagingDirectory: root.appendingPathComponent("Staging", isDirectory: true),
+            uploadTempDirectory: root.appendingPathComponent("Uploads", isDirectory: true)
+        )
+        try storage.ensureDirectoriesExist()
+
+        let outboundA = root.appendingPathComponent("alpha.txt")
+        let outboundAData = Data("0123456789ABCDEF".utf8)
+        try outboundA.write(to: outboundAData)
+        let sharedA = try storage.stageOutboundCopy(from: outboundA, preferredFilename: "alpha.txt")
+
+        let outboundB = root.appendingPathComponent("beta.txt")
+        let outboundBData = Data("DropPort-ZIP-Payload".utf8)
+        try outboundB.write(to: outboundBData)
+        let sharedB = try storage.stageOutboundCopy(from: outboundB, preferredFilename: "beta.txt")
+
+        let creds = SessionCredentials(
+            token: "loopback-test-token-0123456789abcdef_ABCDEF",
+            pin: "654321",
+            sessionCookie: "loopback-cookie-0123456789abcdef_ABCDEFGH",
+            createdAt: Date()
+        )
+        let authenticator = SessionAuthenticator(credentials: creds, maxFailedAttempts: 2, lockoutDuration: 30)
+        let fixture = LoopbackPortalFixture(sharedFiles: [sharedA, sharedB])
+        let server = LocalHTTPServer()
+        defer { server.stop() }
+
+        let handlers = LocalHTTPServerHandlers(
+            authenticator: authenticator,
+            portalHTMLData: Data("<!doctype html><html><body>DropPort</body></html>".utf8),
+            stateSnapshot: { await fixture.snapshot() },
+            allSharedFiles: { await fixture.allShared() },
+            lookupSharedFile: { id in await fixture.lookupShared(id) },
+            recordDownloadCompleted: { id in await fixture.recordDownload(id) },
+            recordArchiveDownloadCompleted: { ids in await fixture.recordArchiveDownloads(ids) },
+            prepareUploadDestination: { name, expected in
+                try storage.prepareUpload(sanitizedFilename: name, expectedBytes: expected)
+            },
+            finalizeUpload: { tempURL, name, byteCount in
+                let item = try storage.finalizeUpload(tempURL: tempURL, sanitizedFilename: name, byteCount: byteCount)
+                await fixture.registerReceived(item)
+                return item
+            },
+            addClipboardText: { text in
+                await fixture.addClipboard(text)
+            },
+            onTransferUpdate: { _ in },
+            onPeerActivity: { _ in }
+        )
+
+        let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
+            let resumed = OSAllocatedUnfairLock(initialState: false)
+            server.start(handlers: handlers) { state in
+                switch state {
+                case .running(let boundPort):
+                    let shouldResume = resumed.withLock { flag -> Bool in
+                        guard !flag else { return false }
+                        flag = true
+                        return true
+                    }
+                    if shouldResume {
+                        continuation.resume(returning: boundPort)
+                    }
+                case .failed(let message):
+                    let shouldResume = resumed.withLock { flag -> Bool in
+                        guard !flag else { return false }
+                        flag = true
+                        return true
+                    }
+                    if shouldResume {
+                        continuation.resume(throwing: NSError(
+                            domain: "DropPortLoopback",
+                            code: 1,
+                            userInfo: [NSLocalizedDescriptionKey: message]
+                        ))
+                    }
+                case .stopped, .starting:
+                    break
+                }
+            }
+        }
+
+        let baseURL = URL(string: "http://127.0.0.1:\(port)")!
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+
+        // 1. Public root serves portal HTML with strict CSP headers
+        let (rootData, rootResp) = try await session.data(from: baseURL)
+        let rootHTTP = try #require(rootResp as? HTTPURLResponse)
+        #expect(rootHTTP.statusCode == 200)
+        #expect(rootHTTP.value(forHTTPHeaderField: "X-Frame-Options") == "DENY")
+        #expect(rootHTTP.value(forHTTPHeaderField: "Content-Security-Policy")?.contains("default-src 'self'") == true)
+        #expect(String(decoding: rootData, as: UTF8.self).contains("DropPort"))
+
+        // 2. Protected state rejects unauthenticated caller
+        let (_, unauthResp) = try await session.data(from: baseURL.appendingPathComponent("api/state"))
+        #expect((unauthResp as? HTTPURLResponse)?.statusCode == 401)
+
+        // 3. Wrong PIN returns 401; valid QR token succeeds and resets failure count
+        var wrongAuth = URLRequest(url: baseURL.appendingPathComponent("api/auth"))
+        wrongAuth.httpMethod = "POST"
+        wrongAuth.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        wrongAuth.httpBody = Data("{\"pin\":\"000000\"}".utf8)
+        let (_, bad1) = try await session.data(for: wrongAuth)
+        #expect((bad1 as? HTTPURLResponse)?.statusCode == 401)
+
+        // Authenticate with QR token
+        var tokenAuth = URLRequest(url: baseURL.appendingPathComponent("api/auth"))
+        tokenAuth.httpMethod = "POST"
+        tokenAuth.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        tokenAuth.httpBody = Data("{\"token\":\"\(creds.token)\"}".utf8)
+        let (authData, authResp) = try await session.data(for: tokenAuth)
+        let authHTTP = try #require(authResp as? HTTPURLResponse)
+        #expect(authHTTP.statusCode == 200)
+        let authDTO = try JSONDecoder().decode(AuthResponseDTO.self, from: authData)
+        #expect(authDTO.authenticated)
+
+        // 4. Authenticated /api/state returns ETag and supports 304 Not Modified
+        let (stateData, stateResp) = try await session.data(from: baseURL.appendingPathComponent("api/state"))
+        let stateHTTP = try #require(stateResp as? HTTPURLResponse)
+        #expect(stateHTTP.statusCode == 200)
+        let etag = try #require(stateHTTP.value(forHTTPHeaderField: "ETag"))
+        let stateDTO = try JSONDecoder().decode(PortalStateResponseDTO.self, from: stateData)
+        #expect(stateDTO.sharedFiles.count == 2)
+
+        var condReq = URLRequest(url: baseURL.appendingPathComponent("api/state"))
+        condReq.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        let (_, condResp) = try await session.data(for: condReq)
+        #expect((condResp as? HTTPURLResponse)?.statusCode == 304)
+
+        // 5. Upload blocks path traversal and streams valid files to disk
+        var badUpload = URLRequest(url: baseURL.appendingPathComponent("api/upload"))
+        badUpload.httpMethod = "PUT"
+        badUpload.setValue("..%2Fevil.txt", forHTTPHeaderField: "X-DropPort-Filename")
+        let (_, badUploadResp) = try await session.upload(for: badUpload, from: Data("x".utf8))
+        #expect((badUploadResp as? HTTPURLResponse)?.statusCode == 400)
+
+        let uploadPayload = Data("Uploaded via LAN loopback".utf8)
+        var goodUpload = URLRequest(url: baseURL.appendingPathComponent("api/upload"))
+        goodUpload.httpMethod = "PUT"
+        goodUpload.setValue("note%201.txt", forHTTPHeaderField: "X-DropPort-Filename")
+        let (upData, upResp) = try await session.upload(for: goodUpload, from: uploadPayload)
+        #expect((upResp as? HTTPURLResponse)?.statusCode == 201)
+        let upDTO = try JSONDecoder().decode(UploadSuccessDTO.self, from: upData)
+        #expect(upDTO.name == "note 1.txt")
+        #expect(upDTO.size == Int64(uploadPayload.count))
+
+        // 6. Byte-range download returns 206 Partial Content
+        var rangeReq = URLRequest(url: baseURL.appendingPathComponent("api/files/\(sharedA.id.uuidString)"))
+        rangeReq.setValue("bytes=2-6", forHTTPHeaderField: "Range")
+        let (rangeData, rangeResp) = try await session.data(for: rangeReq)
+        let rangeHTTP = try #require(rangeResp as? HTTPURLResponse)
+        #expect(rangeHTTP.statusCode == 206)
+        #expect(rangeHTTP.value(forHTTPHeaderField: "Content-Range") == "bytes 2-6/\(outboundAData.count)")
+        #expect(String(decoding: rangeData, as: UTF8.self) == "23456")
+
+        // 7. Streaming multi-file ZIP archive download returns valid ZIP with exact Content-Length
+        let (zipData, zipResp) = try await session.data(from: baseURL.appendingPathComponent("api/files/archive.zip"))
+        let zipHTTP = try #require(zipResp as? HTTPURLResponse)
+        #expect(zipHTTP.statusCode == 200)
+        #expect(zipHTTP.value(forHTTPHeaderField: "Content-Type") == "application/zip")
+        #expect(zipHTTP.expectedContentLength == Int64(zipData.count))
+        #expect(zipData.prefix(4) == Data([0x50, 0x4B, 0x03, 0x04])) // PK\x03\x04 local header
+
+        // 8. Clipboard POST + Logout clears cookie
+        var clipReq = URLRequest(url: baseURL.appendingPathComponent("api/clipboard"))
+        clipReq.httpMethod = "POST"
+        clipReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        clipReq.httpBody = Data("{\"text\":\"https://example.com\"}".utf8)
+        let (_, clipResp) = try await session.data(for: clipReq)
+        #expect((clipResp as? HTTPURLResponse)?.statusCode == 201)
+
+        var logoutReq = URLRequest(url: baseURL.appendingPathComponent("api/logout"))
+        logoutReq.httpMethod = "POST"
+        let (_, logoutResp) = try await session.data(for: logoutReq)
+        #expect((logoutResp as? HTTPURLResponse)?.statusCode == 200)
+
+        let (_, afterLogoutResp) = try await session.data(from: baseURL.appendingPathComponent("api/state"))
+        #expect((afterLogoutResp as? HTTPURLResponse)?.statusCode == 401)
+
+        // 9. Repeated failed PIN attempts enforce 429 Too Many Requests with Retry-After
+        let (_, retryBad1) = try await session.data(for: wrongAuth)
+        #expect((retryBad1 as? HTTPURLResponse)?.statusCode == 401)
+        let (_, retryBad2) = try await session.data(for: wrongAuth)
+        let rateLimited = try #require(retryBad2 as? HTTPURLResponse)
+        #expect(rateLimited.statusCode == 429)
+        #expect(rateLimited.value(forHTTPHeaderField: "Retry-After") != nil)
     }
 }
